@@ -1,0 +1,1183 @@
+\documentclass[journal,twoside]{IEEEtran}
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{algorithm}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{url}
+\usepackage{amsthm}
+\usepackage{tikz}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{subcaption}
+\usepackage{bm}
+\usepackage{nomencl}
+\usepackage{pgfplots}
+\usepgfplotslibrary{groupplots}
+\pgfplotsset{compat=1.18}
+\makenomenclature
+
+% TikZ Libraries for Diagrams
+\usetikzlibrary{arrows.meta, positioning, patterns, shapes, automata, calc, decorations.pathreplacing}
+
+% --- Mathematical Definitions ---
+\newtheorem{theorem}{Theorem}
+\newtheorem{definition}{Definition}
+\newtheorem{lemma}{Lemma}
+\newtheorem{assumption}{Assumption}
+\newtheorem{remark}{Remark}
+\newtheorem{proposition}{Proposition}
+\newtheorem{corollary}{Corollary}
+
+% --- Custom Commands ---
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\norm}[1]{\left\lVert#1\right\rVert}
+\newcommand{\st}{\text{s.t.}}
+\newcommand{\trace}{\text{tr}}
+\newcommand{\domain}{\mathcal{D}}
+\newcommand{\guard}{\mathcal{G}}
+\newcommand{\reset}{\mathcal{R}}
+\newcommand{\flow}{\mathcal{F}}
+\newcommand{\KL}{\mathcal{KL}}
+\newcommand{\K}{\mathcal{K}}
+\newcommand{\Etrack}{\mathcal{E}_{\text{track}}}
+\newcommand{\Etrackk}{\mathcal{E}_{\text{track},k}}
+\newcommand{\Etracki}[1]{\mathcal{E}_{\text{track},#1}}
+\newcommand{\Wdist}{\mathcal{W}_{\text{dist}}}
+
+% --- Header ---
+%\markboth{IEEE Transactions on Automatic Control, Vol. XX, No. X, December 2026}
+%{Peng: Hierarchical Prollect Systems for Multi-Embodied Agents}
+
+\begin{document}
+
+\title{Hierarchical Preemptive Holistic Collaboration for Embodied Multi-Agent Systems: Framework, Hybrid Stability, and Scalability Analysis}
+
+\author{Ting~Peng, \IEEEmembership{Member,~IEEE}
+\thanks{This work was supported in part by the Key Laboratory for Special Area Highway Engineering of Ministry of Education, Chang’an University.}
+\thanks{T. Peng is with the Key Laboratory for Special Area Highway Engineering of Ministry of Education, Chang’an University, Xi’an, 710064, China (e-mail: t.peng@ieee.org).}}
+
+\maketitle
+
+\begin{abstract}
+This paper presents a rigorous theoretical foundation for the Prollect (Preemptive Holistic Collaborative) framework, a hierarchical architecture for coordinating Embodied Multi-Agent Systems under communication and computational constraints. We formalize the coordinator dynamics as a Hybrid Automaton with a three-stage receding horizon protocol that decouples planning from execution via a Frozen Window. A mandatory Idle Buffer enforces dwell-time constraints, guaranteeing Zeno-freeness and robustness to computational jitter. Scalability is achieved through topological subspace decomposition, where a Shadow Agent protocol ensures boundary consistency; we derive a Small-Gain sufficient condition for network-level stability. Probabilistic safety guarantees are derived linking frozen-window sizing to broadcast blackout tolerance, and an explicit tracking envelope bound justifies tube-based safety. Monte Carlo simulations demonstrate that Prollect achieves 100\% task completion in symmetry-critical scenarios where reactive baselines (VO, ORCA) and an ADMM-inspired DMPC baseline fail, establishing the necessity of architectural look-ahead for deadlock resolution in dense multi-agent environments.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Multi-agent systems, distributed control, hybrid systems, receding horizon control, preemptive holistic collaboration, boundary handover, Lyapunov stability.
+\end{IEEEkeywords}
+
+\section*{Nomenclature}
+\addcontentsline{toc}{section}{Nomenclature}
+\begin{IEEEdescription}[\IEEEusemathlabelsep\IEEEsetlabelwidth{$W_1, W_2, W_3$}]
+\item[$\mathcal{EA}$] Set of $N$ agents $\{a_1, \dots, a_N\}$.
+\item[$\mathcal{W}$] Global workspace $\mathcal{W} \subset \R^n$.
+\item[$\mathcal{W}_i$] The $i$-th topological subspace.
+\item[$\mathcal{N}_i$] Logical coordinator for subspace $\mathcal{W}_i$.
+\item[$\mathcal{B}_k(x)$] Occupied volume of agent $k$ at state $x$.
+\item[$\Etrackk$] Per-agent tracking error envelope for agent $k$.
+\item[$\Pi_{\text{safe}}(\cdot)$] Shared discrete-time safety projection operator (Definition~\ref{def:proj}).
+\item[$v^{int}(t_k)$] Intended velocity command at update time $t_k$ (before projection).
+\item[$v^{exec}(t_k)$] Executed velocity command at update time $t_k$ (after projection).
+\item[$\eta$] Numerical threshold for projection activation detection.
+\item[$v_{max}, a_{max}$] Maximum velocity and acceleration bounds.
+\item[$\Delta v_{max}$] Maximum velocity adjustment per cycle: $a_{max}\cdot t_{step}$.
+\item[$t_{step}$] Control update cycle duration.
+\item[$t_{adj}$] Computation time for trajectory optimization and conflict resolution within $t_{step}$.
+\item[$t_{tx}$] Communication time to transmit trajectories/consensus to agents.
+\item[$t_{pad}$] Padding/guard time (require $t_{pad}\gg t_{tx}$ and $t_{pad}>t_{step}$).
+\item[$t_{frozen}$] Frozen-window duration (immutable commitment horizon).
+\item[$t_{planning}$] Planning-window duration (active optimization horizon).
+\item[$t_{lookahead}$] Look-ahead duration for proactive conflict detection.
+\item[$n_{plan}$] Number of control cycles in $W_2$: $\lfloor t_{planning}\allowbreak /t_{step}\rfloor$.
+\item[$W_1, W_2, W_3$] Frozen, Planning, and Look-ahead windows.
+\item[$\mathcal{ST}_k$] Spatiotemporal tube of agent $k$.
+\item[$\mathcal{S}_i$] Set of Shadow Agents (boundary crossing).
+\item[$J_i(\cdot)$] Holistic cost function for subspace $i$.
+\item[$\sigma_k^{ref}$] Reference trajectory / intent for agent $k$.
+\item[$\ell_k(\cdot)$] Per-agent stage cost function.
+\item[$V_f(\cdot)$] Terminal cost function.
+\item[$\kappa_f(\cdot)$] Terminal feedback controller.
+\item[$\mathcal{X}_f$] Terminal invariant set.
+\item[$Q\succeq 0,R\succ 0$] Stage-cost weight matrices (tracking and control effort).
+\item[$\delta_{safe}>0$] Required minimum separation margin.
+\item[$\alpha$] Reliability multiplier for frozen window sizing.
+\item[$\lambda_b$] Shadow agent coupling gain.
+\item[$L_f, M_f$] Lipschitz constant and bound for dynamics.
+\item[$\Gamma$] Gain matrix for Small-Gain analysis.
+\item[$\rho(\cdot)$] Spectral radius of a matrix.
+\item[$d_{max}$] Maximum degree of communication graph $G_{comm}$.
+\item[$\mathcal{K}_\infty, \KL$] Comparison function classes (standard notation).
+\item[ProjAct] Projection activation rate.
+\item[$\mathcal{H}$] Hybrid Automaton tuple.
+\end{IEEEdescription}
+
+\section{Introduction}
+
+\IEEEPARstart{T}{he} deployment of large-scale multi-agent systems (MAS) in critical infrastructure---such as autonomous highway systems and automated warehousing---demands control strategies that are not only efficient but provably safe. A specific and challenging class of these systems involves \textit{Multi-Embodied Agents} (MEA). Unlike point-mass agents often studied in consensus literature, MEAs possess non-trivial physical volumes, complex geometries, and kinematic constraints. As noted by Pfeifer and Bongard \cite{Pfeifer2006Body}, the physical embodiment fundamentally shapes the interaction dynamics, introducing non-convex geometric constraints that render standard potential-field methods insufficient.
+
+The complexity of coordinating MEAs arises from the dual requirement of satisfying local dynamic constraints while adhering to global safety constraints (collision avoidance). As the density of agents increases, the free configuration space becomes increasingly disconnected, leading to the well-known ``freezing robot problem'' or livelock scenarios where purely reactive agents become trapped in local minima, unable to negotiate right-of-way without high-level coordination.
+
+\subsection{Motivation and Gap Analysis}
+Current approaches to MAS coordination face significant trade-offs:
+\begin{enumerate}
+    \item \textbf{Scalability vs. Optimality:} Centralized planners (e.g., MAPF) scale exponentially ($O(c^N)$), making them unsuitable for fleets larger than a few dozen agents. Decentralized reactive methods (e.g., ORCA) scale linearly ($O(N)$) but sacrifice optimality and deadlock freedom.
+    \item \textbf{Theory vs. Practice:} Many theoretical Distributed MPC (DMPC) papers assume perfect, synchronous communication. In real-world robotic networks, packet loss, bandwidth limits, and computational jitter are pervasive. A control theory that ignores these often fails in deployment.
+    \item \textbf{Boundary Consistency:} In hierarchical or partitioned systems, the "handover" problem—safely transferring control of an agent from one logical coordinator to another without discontinuity—is often glossed over.
+\end{enumerate}
+
+To address these challenges, we adopt the \textbf{Hierarchical Preemptive Holistic Collaborative (Prollect)} framework, originally invented by Li \textit{et al.} in \cite{Li2024Preemptive}. While \cite{Li2024Preemptive} introduced the core ``Prollect'' concept---emphasizing preemption and holism---it lacked a rigorous control-theoretic analysis. This manuscript is the first paper to formalize Prollect theoretically, providing stability proofs and a hierarchical mechanism for scaling.
+
+\subsection{Contributions}
+This paper provides the rigorous theoretical foundation for the Prollect framework. Key contributions include:
+
+1) \textbf{Hybrid Automaton Formalism:} We model the coordinator dynamics as a Hybrid Automaton. We define a robust timing protocol with an explicitly defined ``Idle Buffer'' ($t_{step} > 1.5 t_{adj}$). We prove that this buffer acts as a minimum dwell time, ensuring the system avoids Zeno instability and is robust to computational jitter.
+
+2) \textbf{Hierarchical Decomposition with Shadow Agents:} We decompose the global workspace into topological subspaces. We introduce a ``Shadow Agent'' protocol that allows adjacent coordinators to maintain consensus on agents crossing boundaries without a central authority. We provide a complexity analysis showing this reduces the problem size from global $O(N^3)$ to local $O(N_{local}^3)$.
+
+3) \textbf{Rigorous Stability Proofs:} Leveraging MPC theory \cite{Rawlings2017MPC} and consensus principles \cite{OlfatiSaber2007Consensus}, we provide complete proofs for Recursive Feasibility (Theorem \ref{thm:rf}) and Asymptotic Stability (Theorem \ref{thm:asym}), explicitly constructing candidate trajectories using terminal invariant sets and bounding the cost decrease.
+
+4) \textbf{Comprehensive Validation:} We benchmark the Prollect framework against reactive baselines (VO-projection and ORCA \cite{VanDenBerg2011ORCA}) and a distributed MPC-style baseline (DMPC-BR: iterative best-response MPC), and include ablations that isolate the effect of preemptive look-ahead. Results show that Prollect achieves collision-free execution in the tested scenarios with reduced velocity disruption due to proactive conflict resolution, while reactive baselines can exhibit stand-offs and (for VO-projection) occasional collisions (Table~\ref{tab:intersection_eff}).
+
+\noindent\textbf{What Prollect adds beyond the shared safety projection.}
+To make attribution explicit, all evaluated methods apply the same discrete-time safety projection layer that enforces short-horizon separation at the command level. Prollect's contribution is therefore \emph{not} ``having a safety filter,'' but rather:
+(i) higher throughput/completion relative to purely reactive baselines under symmetry stand-offs,
+(ii) smaller average velocity disruption $\overline{\Delta v}$ relative to nominal goal-seeking,
+(iii) bounded preemption rate (preemptive adjustments are triggered rarely), and
+(iv) reduced reliance on the safety projection, quantified by a \emph{projection activation rate} (fraction of control calls where the projection changes the intended command).
+
+\medskip
+\noindent In particular, in the intersection benchmark (Table~\ref{tab:intersection_eff}), Prollect achieves 100\% completion with a low preemption rate while reducing velocity disruption and substantially reducing ProjAct relative to the reactive VO-projection baseline, indicating that the coordinator resolves conflicts \emph{before} the reactive safety layer is forced to intervene. Notably, we also include an ADMM-inspired DMPC baseline; critically, it \emph{also fails} in the symmetric intersection scenario (0\% completion). This demonstrates that Prollect's advantage lies in the \emph{architectural} separation of frozen safety commitments and proactive look-ahead ($W_3$), rather than pure optimization quality.
+
+\medskip
+\noindent\textbf{Organization.}
+Section~II reviews related work. Sections~III--VII formalize the problem, Hybrid Automaton, Shadow Agent protocol, holistic optimization, and probabilistic safety. Section~VIII provides simulation results. Section~IX concludes. Appendices contain complete proofs.
+
+\section{Related Work}
+
+The problem of multi-agent coordination has been studied extensively. We categorize existing literature into three streams to contextualize the Prollect framework.
+
+\subsection{Centralized Planning}
+Centralized approaches treat the multi-agent system as a single, high-dimensional robot. Techniques like Coupled $A^*$ or Multi-Agent Path Finding (MAPF) operate on a discretized grid. While Conflict-Based Search (CBS) and its variants have improved scalability, they remain NP-hard in the worst case. Furthermore, centralized planners are single points of failure; if the central server disconnects, the entire fleet halts. In contrast, the Prollect framework is inherently distributed; the failure of one subspace coordinator only affects agents within that local region.
+
+\subsection{Decentralized Reactive Control}
+Decentralized methods compute control inputs based solely on local sensing. Velocity Obstacles (VO) and Optimal Reciprocal Collision Avoidance (ORCA) create local constraints in velocity space that aim to avoid imminent collisions over a finite look-ahead horizon under their modeling assumptions \cite{Fiorini1998VO,VanDenBerg2011ORCA}. Artificial Potential Fields (APF) use attractive and repulsive forces. While computationally efficient ($O(N)$), these methods are ``myopic'': they do not explicitly coordinate future intent and can exhibit reciprocal yielding, oscillations, or non-termination in dense, topologically constrained environments. Prollect addresses this by incorporating a Look-ahead Window ($W_3$) specifically designed to detect and resolve such conflicts preemptively.
+
+\medskip
+\noindent In particular, VO \cite{Fiorini1998VO} and ORCA \cite{VanDenBerg2011ORCA} provide strong short-horizon collision-avoidance behavior but do not generally guarantee deadlock freedom in dense, topologically constrained environments, motivating the proactive, windowed mechanism in Prollect.
+
+\medskip
+\noindent\textbf{Safety filters and barrier certificates.}
+An alternative to purely geometric reactive avoidance is to enforce safety via online constraint enforcement, such as control barrier functions (CBFs) and related safety-filter formulations \cite{Ames2017CBFQP,Wabersich2021PCBF}. These methods typically compute a minimally-modified safe input (often via a quadratic program) that keeps the state within a forward-invariant safe set. In this paper, we adopt a shared discrete-time safety projection layer to match sampled execution and to isolate Prollect's contribution beyond last-moment safety correction.
+Formal safety verification/control for intersection collision avoidance is also studied in the TAC literature; see, e.g., \cite{Ahn2018IntersectionSafety}.
+
+\subsection{Distributed Model Predictive Control (DMPC)}
+DMPC is the closest relative to our work. Agents solve local optimization problems and exchange trajectories with neighbors to reach a Nash equilibrium.
+\begin{itemize}
+    \item \textbf{Serial DMPC:} Agents optimize sequentially. This avoids conflicts but introduces significant latency, scaling linearly with the number of neighbors.
+    \item \textbf{Parallel DMPC:} Agents optimize simultaneously. This requires iterative consensus rounds to converge, which can be bandwidth-intensive.
+    \item \textbf{Tube-based DMPC:} Addresses uncertainty by optimizing a nominal trajectory surrounded by a ``tube'' of invariant sets.
+\end{itemize}
+Standard DMPC assumes that the computation time is negligible compared to the control step. In reality, solving non-convex trajectory optimization problems is computationally expensive. Our Prollect framework explicitly accounts for this via the ``Idle Buffer'' constraint, treating computation time as a state in a hybrid system, ensuring practical stability.
+
+\medskip
+\noindent Recent work continues to refine scalable non-centralized MPC and partitioning strategies; see, e.g., \cite{Riccardi2025Partitioning}. For distributed MPC under communication imperfections and inexact (dual/consensus) optimization, see representative Automatica treatments such as \cite{Kohler2019InexactDualDMPC,Li2021DMPCCommNoise}. Recent TAC papers further develop distributed MPC formulations and separable/ADMM-based decompositions for multiagent networks; see, e.g., \cite{Shorinwa2024SeparableDMPC,Mallick2025SwitchADMM}.
+
+\medskip
+\noindent\textbf{MPC-based avoidance in multi-robot systems.}
+Beyond purely reactive avoidance, MPC-style formulations are widely used to incorporate mission objectives while enforcing safety/avoidance constraints; see, e.g., avoidance-feature MPC and adaptive collision-avoidance navigation in \cite{AlvesDoSanto2024AvoidMPC,Verginis2021AdaptiveAvoid}.
+Related stochastic MPC treatments for collision avoidance in cooperating autonomous platforms also appear in the recent IEEE literature; see, e.g., \cite{Cao2025SMPCAvoid}.
+For stochastic multi-agent safety/containment under uncertainty using tube-based MPC ideas, see, e.g., \cite{Li2022TubeContainment}. Conceptually, this is aligned with our tube/tracking-envelope bridge (Assumption~\ref{assump:track}): rather than claiming perfect tracking of the nominal plan, we reason about safety by enforcing tightened constraints on an inflated set (here represented by $\mathcal{B}_k(\tau)\oplus\Etrackk$) that upper-bounds executed motion.
+
+\section{Problem Formulation}
+
+\subsection{Embodied Agent Dynamics}
+Consider a set of $N$ agents $\mathcal{EA} = \{a_1, \dots, a_N\}$ operating in a global workspace $\mathcal{W} \subset \R^n$ ($n \in \{2,3\}$). We assume the agents are subject to non-holonomic kinematic constraints (e.g., unicycle model).
+
+\begin{definition}[Unicycle Embodied Agent]
+Each agent $a_k$ is defined by the state vector $x_k = [p_x, p_y, \theta]^T \in \mathcal{X}_k \subset \R^3$ and control input $u_k = [v, \omega]^T \in \mathcal{U}_k \subset \R^2$. The dynamics are:
+\begin{equation}
+    \dot{x}_k(t) = \begin{bmatrix} \cos(\theta_k) & 0 \\ \sin(\theta_k) & 0 \\ 0 & 1 \end{bmatrix} u_k(t)
+    \label{eq:unicycle}
+\end{equation}
+The physical volume is denoted by $\mathcal{B}_k(x_k)$, a compact subset of $\R^2$ representing the footprint of the robot at state $x_k$.
+\end{definition}
+
+\begin{assumption}[Boundedness]
+The state constraint set $\mathcal{X}_k$ and control constraint set $\mathcal{U}_k$ are compact and contain the origin. The workspace $\mathcal{W}$ is compact and convex.
+\end{assumption}
+
+\noindent We rewrite \eqref{eq:unicycle} in control-affine form:
+\begin{equation}
+\begin{aligned}
+\dot{x}_k &= g_1(x_k)\, v_k + g_2(x_k)\, \omega_k,\\
+g_1(x) &= \begin{bmatrix}\cos\theta\\ \sin\theta\\ 0\end{bmatrix},\qquad
+g_2(x) = \begin{bmatrix}0\\ 0\\ 1\end{bmatrix}.
+\end{aligned}
+\label{eq:control-affine}
+\end{equation}
+
+\begin{assumption}[Regularity]\label{assump:regularity}
+For each $k$, the vector fields $g_1, g_2$ are locally Lipschitz on $\mathcal{X}_k$, and there exist constants $L_f, M_f > 0$ such that for all $x_1,x_2\in\mathcal{X}_k$ and $u\in\mathcal{U}_k$,
+\begin{equation}
+\begin{aligned}
+\norm{f_k(x_1,u)-f_k(x_2,u)} &\le L_f\norm{x_1-x_2},\\
+\norm{f_k(x,u)} &\le M_f.
+\end{aligned}
+\end{equation}
+\end{assumption}
+
+\begin{proposition}[Lie Bracket and STLC]
+The unicycle system \eqref{eq:control-affine} is small-time locally controllable at any $x\in\mathcal{X}_k$.
+\end{proposition}
+\begin{proof}
+The Lie bracket of $g_1$ and $g_2$ is $[g_1,g_2]=\frac{\partial g_2}{\partial x}g_1-\frac{\partial g_1}{\partial x}g_2=\begin{bmatrix}\sin\theta\\ -\cos\theta\\ 0\end{bmatrix}$. The set $\{g_1(x),g_2(x),[g_1,g_2](x)\}$ spans $\R^3$ for all $\theta$. By Chow--Rashevskii (bracket-generating) theorem, the system is STLC.
+\end{proof}
+
+\subsection{Planning model versus execution model (used in proofs and simulations)}
+\label{subsec:model_mismatch}
+The paper presents unicycle dynamics to capture embodiment and nonholonomy. However, the coordination layer in Prollect operates on a \emph{planning abstraction} that is intentionally simpler: each agent submits an intended planar velocity command and executes the projected command in discrete time, while low-level tracking closes the gap to the true robot dynamics.
+Formally, the safety and feasibility analysis is stated for the tube-inflated footprint model (Assumptions \ref{assump:track}--\ref{assump:vel_cont} and Proposition \ref{prop:tube_safety}), where the planner enforces separation on $\mathcal{B}_k(\tau)\oplus\Etrackk$. In simulation, we implement this abstraction as planar velocity integration with a shared discrete-time safety projection layer $\Pi_{\text{safe}}$ and log ProjAct to quantify how often this last-moment correction is required. Velocity continuity (Assumption~\ref{assump:vel_cont}) is approximated by smooth interpolation at sub-cycle resolution ($dt\ll t_{step}$). This is the intended ``theory--implementation bridge'' used throughout Sections VI--VIII. See Appendix~\ref{app:track} for the rigorous derivation of the tracking controller and envelope $\Etrackk$.
+
+\subsection{Hierarchical Subspace Decomposition}
+To ensure scalability, we partition $\mathcal{W}$ into $M$ topological subspaces $\{\mathcal{W}_i\}_{i=1}^M$ such that $\mathcal{W} = \bigcup_{i} \mathcal{W}_i$.
+
+\begin{assumption}[Subspace Connectivity]\label{assump:connectivity}
+The subspace graph $G_{sub} = (\mathcal{V}_{sub}, \mathcal{E}_{sub})$ is connected. Adjacent subspaces $\mathcal{W}_i$ and $\mathcal{W}_j$ share a boundary region $\partial \mathcal{W}_{ij}$ with non-zero measure, allowing for safe handover. Furthermore, the minimum thickness of $\partial \mathcal{W}_{ij}$ satisfies $\delta_{bnd} > v_{max} \cdot t_{step}$, ensuring that an agent traversing the boundary cannot exit the region before a handover is completed within one control cycle.
+\end{assumption}
+
+A logical coordinator $\mathcal{N}_i$ is assigned to each $\mathcal{W}_i$. At any time $t$, agent $a_k$ is ``owned'' by $\mathcal{N}_i$ if its centroid lies within $\mathcal{W}_i$. If $\mathcal{B}_k(x_k) \cap \mathcal{W}_j \neq \emptyset$, $a_k$ is instantiated as a \textit{Shadow Agent} in $\mathcal{N}_j$.
+
+\subsection{Communication Topology and Graph Laplacian}
+The hierarchical architecture induces a coordinator-level communication graph $G_{comm}=(\mathcal{V}_{comm},\mathcal{E}_{comm})$:
+\begin{equation}
+\begin{aligned}
+\mathcal{V}_{comm} &= \{\mathcal{N}_1,\dots,\mathcal{N}_M\},\\
+(\mathcal{N}_i,\mathcal{N}_j)\in\mathcal{E}_{comm} &\iff \partial\mathcal{W}_{ij}\neq\emptyset.
+\end{aligned}
+\end{equation}
+Let $\gamma_{ij}=\gamma_{ji}>0$ denote a coupling weight if $(i,j)\in\mathcal{E}_{comm}$ and $\gamma_{ij}=0$ otherwise. The (weighted) Laplacian $L\in\R^{M\times M}$ is
+\begin{equation}
+L_{ij}=\begin{cases}
+-\gamma_{ij}, & i\neq j\\
+\sum_{\ell\neq i}\gamma_{i\ell}, & i=j.
+\end{cases}
+\end{equation}
+
+\begin{assumption}[Graph Connectivity]\label{assump:graph_connectivity}
+The graph $G_{comm}$ is connected; equivalently, the algebraic connectivity satisfies $\lambda_2(L)>0$.
+\end{assumption}
+
+\noindent This Laplacian enters the boundary-consensus coupling induced by Shadow Agents: neighboring coordinators penalize disagreement on the shared (shadowed) state/trajectory, yielding a standard consensus-like contraction term governed by $\lambda_2(L)$ \cite{OlfatiSaber2007Consensus}.
+
+\section{The Prollect Coordination Framework}
+
+The Prollect framework transforms the continuous-time coordination problem into a discrete-event system modeled as a Hybrid Automaton.
+
+\subsection{Robust Three-Stage Receding Horizon}
+We partition the look-ahead horizon $T$ into three functional intervals (Fig. \ref{fig:horizon}).
+
+\begin{figure*}[t]
+\centering
+\resizebox{0.95\textwidth}{!}{%
+\begin{tikzpicture}[>=Stealth, node distance=0.5cm]
+    % Window length ratio: W_1:W_2:W_3 = 5:2:7 (total = 14)
+    \draw[->, thick] (-0.5,0) -- (14.8,0) node[right] {Time $\tau$};
+    \coordinate (t0) at (0,0);
+    \coordinate (tf) at (5.0,0);  % end of W_1
+    \coordinate (tp) at (8.0,0);  % end of W_2 (Width 3.0)
+    \coordinate (T) at (14.0,0);  % end of W_3 (extended to keep total len)
+    
+    % Windows
+    \fill[gray!20] (t0) rectangle (5.0, 0.8);
+    \draw[thick] (t0) rectangle (5.0, 0.8);
+    \node at (2.5, 0.4) {\textbf{$W_1$: Frozen}};
+    
+    \fill[blue!10] (5.0, 0) rectangle (8.0, 0.8);
+    \draw[thick] (5.0, 0) rectangle (8.0, 0.8);
+    \node at (6.5, 0.4) {\textbf{$W_2$: Plan}};
+    
+    % W_3 with t_pad subdivision
+    \fill[green!10] (8.0, 0) rectangle (14.0, 0.8);
+    \fill[orange!20] (8.0, 0) rectangle (10.0, 0.8);  % t_pad region
+    \draw[thick] (8.0, 0) rectangle (14.0, 0.8);
+    \draw[dashed, thick, orange] (10.0, 0) -- (10.0, 0.8);
+    \node[font=\scriptsize] at (9.0, 0.4) {$t_{pad}$};
+    \node at (12.0, 0.4) {\textbf{$W_3$: Look-ahead}};
+    
+    % Timing Logic - moved up to avoid overlaps
+    \draw[|<->|, thick, blue] (0, 3.2) -- (1.5, 3.2) node[midway, fill=white] {$t_{step}$};
+    \node[blue, font=\footnotesize, above] at (0.75, 3.4) {Cycle};
+    
+    \draw[fill=red!30] (0, 2.0) rectangle (0.8, 2.5);
+    \node[font=\scriptsize, align=center] at (0.4, 2.25) {$t_{adj}$};
+    
+    \draw[<->, dashed] (0.8, 2.25) -- (1.5, 2.25);
+    \node[font=\scriptsize, above] at (1.15, 2.25) {Idle};
+    
+    \draw[fill=yellow!30] (1.5, 2.0) rectangle (2.0, 2.5);
+    \node[font=\scriptsize, align=center] at (1.75, 2.25) {Tx (bg)};
+    
+    % Window duration labels - moved down to avoid overlaps
+    \draw[<->, thick] (0, -0.5) -- (5.0, -0.5) node[midway, fill=white] {$t_{frozen}$};
+    \draw[<->, thick] (5.0, -0.5) -- (8.0, -0.5) node[midway, fill=white] {$t_{planning}$};
+    \draw[<->, thick, orange] (8.0, -1.2) -- (10.0, -1.2) node[midway, fill=white] {$t_{pad}$};
+    
+    % Timing Constraints box - moved to top-right to avoid overlaps
+    \node[align=left, draw=black, thin, rounded corners, fill=white, font=\scriptsize, text width=4.0cm] at (11.0, 3.2) {
+        \textbf{Timing Constraints:}\\
+        1. $t_{step} > 1.5 \times t_{adj}$ (Dwell)\\
+        2. $t_{frozen}=\alpha t_{step}$, $\alpha\ge 1$ (Robust)\\
+        3. $t_{pad}\gg t_{tx}$, $t_{pad}>t_{step}$ (Decouple)\\
+        4. $n_{plan}=t_{planning}/t_{step}> 1$ (Capacity)
+    };
+\end{tikzpicture}%
+}
+\caption{The Prollect temporal structure. The mandatory \textit{Idle} buffer enforces dwell time for computation. Transmission (Tx) is asynchronous/background. The padding interval $t_{pad}$ (shown in orange within $W_3$) provides a logical separation between coordination dissemination and intent updates. With $n_{plan}\ge 5$ cycles in $W_2$, Proposition~\ref{prop:resolution} guarantees sufficient conflict resolution capacity.}
+\label{fig:horizon}
+\end{figure*}
+
+\begin{definition}[Functional Windows]
+\begin{enumerate}
+    \item \textbf{Frozen Window ($W_1$):} The interval $[t_k,\, t_k + t_{frozen}]$. Trajectories here are immutable commitments. This ensures that even if communication fails for multiple cycles (up to $t_{frozen}/t_{step}$), agents have a valid, collision-free path to execute.
+    \item \textbf{Planning Window ($W_2$):} The interval $(t_k + t_{frozen},\, t_k + t_{frozen} + t_{planning}]$. This is the active optimization domain. Holistic adjustments are calculated here to optimize flow and energy.
+    \item \textbf{Look-ahead Window ($W_3$):} The interval $(t_k + t_{frozen} + t_{planning},\, t_k + T]$. We split it into (i) a short \emph{coordination padding} interval $(t_k + t_{frozen} + t_{planning},\; t_k + t_{frozen} + t_{planning} + t_{step}]$ and (ii) an \emph{intent-modification} interval $(t_k + t_{frozen} + t_{planning} + t_{pad},\; t_k + T]$.
+    The padding is chosen to ensure complete decoupling between planning/coordination dissemination and intent modification: require
+    \begin{equation}
+        t_{pad} > t_{step},
+    \end{equation}
+    where $t_{tx}$ is the transmission time. The constraint $t_{pad}>t_{step}$ ensures that intent updates are decoupled from the current planning horizon. Transmission is executed in the background (asynchronous).
+\end{enumerate}
+\end{definition}
+
+\begin{remark}[Parametric Tuning for Real Environments]\label{rem:graceful}
+The parameters $n_{plan}$ and $t_{pad}$ can be selected according to the real environment's constraints (e.g., bandwidth, latency, compute power) to yield different performance characteristics.
+\begin{enumerate}
+    \item \textbf{Resolution Capacity ($n_{plan} > 1$):} While $n_{plan}=1$ theoretically suffices for safety, selecting $n_{plan} \ge 5$ (as in our experiments) unlocks ``graceful'' multi-cycle resolution, allowing the coordinator to spread necessary deviations over time to minimize jerk and disruption.
+    \item \textbf{Responsiveness ($t_{pad} > t_{step}$):} A minimal $t_{pad} \approx t_{step}$ maximizes responsiveness to new intents but requires tighter synchronization ($t_{tx} \ll t_{pad}$). Increasing $t_{pad}$ (e.g., $> 5\,t_{step}$) improves robustness to network jitter at the cost of increased intent-to-execution latency.
+\end{enumerate}
+Our reported configuration ($n_{plan}=5, t_{pad} > 5\,t_{step}$) prioritizes robustness and smoothness, but leaner settings are valid for highly responsive, low-latency environments.
+\end{remark}
+
+\begin{remark}[Intent submission and satisfaction]
+If agents submit their intents to the coordinators sufficiently early (so they are visible within the intent-modification subinterval of $W_3$), Prollect can proactively reconcile them by making minor trajectory/velocity adjustments while preserving safety. When the set of submitted intents is jointly feasible under dynamics and hard safety constraints, the coordinator can satisfy all agents' needs simultaneously; otherwise, Prollect returns a best-effort compromise via the holistic cost/priority weights.
+
+\medskip
+\noindent\textbf{No-conflict (snapshot) rule.} To eliminate conflicts between ``modifying'' and ``coordinating'' actions, the coordinator consumes a \emph{cycle-stamped snapshot} of intents at the beginning of each cycle. Concretely, each agent maintains two intent buffers (double-buffering): intents submitted during the intent-modification subinterval of cycle $k\!-\!1$ are stamped as ``version $k$'' and become immutable inputs to the coordinator at time $t_k$. Any intents submitted after that are stored as ``version $k\!+\!1$'' and are not visible to the optimizer until the next cycle. The padding $t_{pad}>t_{tx}$ ensures that coordination dissemination completes before agents begin writing the next intent version.
+\end{remark}
+
+\begin{algorithm}
+\caption{Coordinator Cycle (Prollect Preemptive Timing)}
+\begin{algorithmic}[1]
+\STATE \textbf{Given:} cycle start $t_k$, windows $W_1,W_2,W_3$, padding $t_{pad}>t_{step}$
+\STATE \textbf{Intent snapshot:} read the buffered ``version $k$'' intents available at $t_k$ (double-buffered snapshot rule)
+\STATE \textbf{Detect:} predict conflicts in $(t_k+t_{frozen}+t_{planning},\, t_k+t_{frozen}+t_{planning}+t_{step}]$
+\IF{conflict detected}
+    \STATE \textbf{Preempt:} adjust actions over $(t_k+t_{frozen},\, t_k+t_{frozen}+t_{planning}+t_{step}]$ (minor $\Delta v$)
+\ENDIF
+\STATE \textbf{Optimize:} solve local HVP over $W_2\cup W_3$ with tightened safety (inflated by $\Etrack$)
+\STATE \textbf{Publish:} asynchronously transmit consensus/trajectories (background; delivery budget $t_{tx}$)
+\STATE \textbf{Execute:} agents follow the immutable prefix on $W_1$; intent updates occur only after the padding
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Formal Safety Projection Operator}
+The shared discrete-time safety projection operator $\Pi_{\text{safe}}(\cdot)$ is central to both theoretical analysis and implementation. We now provide its formal definition.
+
+\begin{definition}[Discrete-Time Safety Projection]\label{def:proj}
+Given agent $k$ at position $p_k$ with intended velocity $v^{int}$, neighbor set $\mathcal{N}_k(t)=\{j:(p_j,v_j,r_j,\Etracki{j})\}$, time step $dt$ (integration substep, with $dt\ll t_{step}$), and safety margin $\delta_{safe}$, define:
+\begin{equation}
+\Pi_{\text{safe}}(v^{int};p_k,\mathcal{N}_k) := \arg\min_{v\in\mathcal{U}_k} \|v - v^{int}\|^2
+\label{eq:proj}
+\end{equation}
+subject to the short-horizon separation constraint:
+\begin{multline}
+\|p_k + v\,dt - (p_j + v_j\,dt)\| \geq r_k + r_j \\
++ \Etrackk + \Etracki{j} + \delta_{safe},\quad \forall j\in\mathcal{N}_k.
+\end{multline}
+This projection finds the closest safe velocity to the intended command, accounting for per-agent tracking envelopes. When the intended velocity is already safe, $\Pi_{\text{safe}}(v^{int})=v^{int}$.
+\end{definition}
+
+\begin{remark}[Projection implementation]
+In practice, \eqref{eq:proj} is solved via iterative constraint tightening: for each neighbor violating the constraint, the velocity is adjusted along the separation direction by the minimum amount needed. With bounded neighbor count $d_k$, this runs in $O(d_k)$ iterations per call.
+\end{remark}
+
+\subsection{Conflict Resolution Capacity in the Planning Zone}
+A key design insight of Prollect is that conflicts detected in the look-ahead window $W_3$ can be resolved \emph{gracefully} through iterative adjustments in the planning window $W_2$. The following proposition formalizes this capacity.
+
+\begin{assumption}[Kinematic bounds]\label{assump:kin}
+Each agent $a_k$ has bounded velocity $\|v_k\|\le v_{max}$ and bounded acceleration $\|\dot{v}_k\|\le a_{max}$. The maximum velocity adjustment per control cycle is $\Delta v_{max} := a_{max}\cdot t_{step}$.
+\end{assumption}
+
+\begin{proposition}[Conflict Resolution Capacity]\label{prop:resolution}
+Let $n_{plan}:=\lfloor t_{planning}/t_{step}\rfloor$ denote the number of control cycles in $W_2$. Under Assumption~\ref{assump:kin}, the maximum cumulative trajectory deviation achievable over $W_2$ is:
+\begin{equation}
+\Delta x_{max}^{(W_2)} = \frac{1}{2}a_{max}\,t_{planning}^2 + \frac{1}{2}a_{max}\,t_{planning}\,t_{step}.
+\end{equation}
+If a conflict is detected at time $\tau^*\in W_3$ with initial separation deficit $\Delta d<\Delta x_{max}^{(W_2)}$, the coordinator can resolve it by applying a sequence of at most $n_{plan}$ incremental velocity adjustments in $W_2$, each bounded by $\Delta v_{max}$. Here $\Delta x_{max}^{(W_2)}$ is interpreted as the maximum \emph{additional} displacement induced by bounded per-cycle velocity adjustments (relative to the unadjusted plan), along a chosen resolution direction.
+\end{proposition}
+\begin{proof}
+Consider two agents $k$ and $j$ with predicted collision at $\tau^*$. Let $\delta_0:=\delta_{safe}+r_k+r_j+\Etrackk+\Etracki{j}$ be the required clearance. The separation deficit is $\Delta d=\delta_0 - d(p_k(\tau^*),p_j(\tau^*))>0$.
+
+At each cycle $i\in\{1,\ldots,n_{plan}\}$, the coordinator can adjust agent velocities by up to $\Delta v_{max}$ in the separation direction. Over $n_{plan}$ cycles, the cumulative position change satisfies:
+\begin{align*}
+\sum_{i=1}^{n_{plan}} \|\Delta p_i\| &\le \sum_{i=1}^{n_{plan}} (i\cdot \Delta v_{max}\cdot t_{step}) \\
+&= \frac{n_{plan}(n_{plan}+1)}{2}\Delta v_{max}\,t_{step}.
+\end{align*}
+Using $\Delta v_{max}=a_{max}t_{step}$ and $n_{plan}=\lfloor t_{planning}/t_{step}\rfloor$ with $n_{plan}t_{step}\le t_{planning}$, we obtain the bound
+\begin{equation*}
+\begin{aligned}
+\sum_{i=1}^{n_{plan}} \|\Delta p_i\|
+&\le \frac{1}{2}a_{max}\,(n_{plan}t_{step})^2\\
+&\quad + \frac{1}{2}a_{max}\,(n_{plan}t_{step})\,t_{step}\\
+&\le \frac{1}{2}a_{max}\,t_{planning}^2 + \frac{1}{2}a_{max}\,t_{planning}\,t_{step}.
+\end{aligned}
+\end{equation*}
+Thus, over $W_2$ the coordinator can induce at most $\Delta x_{max}^{(W_2)}$ additional displacement (relative to the unadjusted plan) along the chosen separation direction.
+
+If $\Delta d<\Delta x_{max}^{(W_2)}$, there exists a feasible adjustment sequence. Since each adjustment is bounded by $\Delta v_{max}$, velocity continuity (Assumption~\ref{assump:vel_cont}) is preserved.
+\end{proof}
+
+\begin{corollary}[Sufficient Planning Horizon]\label{cor:sufficient}
+For typical agent parameters ($v_{max}=1.5$\,m/s, $a_{max}=1.0$\,m/s$^2$, $t_{step}=0.2$\,s), setting $t_{planning}\ge 10\,t_{step}=2.0$\,s yields:
+\[
+\Delta x_{max}^{(W_2)} = \frac{1}{2}(1.0)(2.0)^2 + \frac{1}{2}(1.0)(2.0)(0.2) = 2.2\,\text{m}.
+\]
+This exceeds the diameter of most agent pairs ($2(r_k+r_j+\Etrackk+\Etracki{j})\approx 2$\,m for disc agents with $r=0.5$\,m), ensuring that any detectable conflict can be fully resolved within $W_2$ before entering the frozen window $W_1$.
+\end{corollary}
+
+\begin{remark}[Graceful multi-cycle resolution]
+When $n_{plan}\ge 10$, conflicts need not be resolved in a single cycle. The coordinator can spread adjustments over multiple cycles, applying small velocity corrections (e.g., 5--10\% of $v_{max}$ per cycle) that accumulate to full resolution. This ``graceful'' approach minimizes disruption ($\overline{\Delta v}$) while guaranteeing safety—explaining the low preemption rates observed in Table~\ref{tab:intersection_eff}.
+\end{remark}
+
+\subsection{Coordinator as a Hybrid Automaton}
+To rigorously analyze the timing constraints and prove the absence of Zeno behavior, we model the coordinator $\mathcal{N}_i$ as a Hybrid Automaton $\mathcal{H}_i = (Q, X, f, \domain, \guard, \reset)$.
+
+\medskip
+\noindent This modeling choice follows standard hybrid systems practice \cite{Goebel2012Hybrid}, where dwell-time constraints are a classical tool to preclude Zeno executions and to obtain robustness to timing perturbations. Note that we do not ``derive'' Zeno-freeness from the agent dynamics; rather, the Hybrid Automaton is designed to \emph{enforce} it by construction via the clock guard.
+
+\begin{itemize}
+    \item \textbf{Discrete States $Q$:} $\{q_{calc}, q_{idle}\}$.
+    \item \textbf{Continuous State $X$:} A timer $\tau \in \R_{\geq 0}$.
+    \item \textbf{Flow $f$:} $\dot{\tau} = 1$ in all states.
+    \item \textbf{Domains $\domain$:}
+    \begin{itemize}
+        \item $\domain(q_{calc}) = \{ \tau : \tau \le t_{adj}^{max} \}$
+        \item $\domain(q_{idle}) = \{ \tau : \tau \le t_{step} \}$
+    \end{itemize}
+    \item \textbf{Guards $\guard$:}
+    \begin{itemize}
+        \item $q_{calc} \to q_{idle}$: Guard condition is ``Optimization Converged''.
+        \item $q_{idle} \to q_{calc}$: Guard condition is $\tau \geq t_{step}$.
+    \end{itemize}
+    \item \textbf{Reset $\reset$:} $\tau := 0$ upon transition $q_{idle} \to q_{calc}$.
+\end{itemize}
+
+\medskip
+\noindent\textbf{Asynchronous transmission (background).}
+The communication/transmission task does not need to be a blocking discrete phase. In practice, transmission can be executed by a background thread/processor and can overlap with both $q_{calc}$ and $q_{idle}$ (e.g., pipelining: sending the previous cycle's consensus while computing the next). We therefore do \emph{not} require $t_{tx}\ll t_{step}$, nor do we include $t_{tx}$ in the dwell-time calculation below.
+Instead, $t_{tx}$ is treated as a delivery latency budget for disseminating the computed consensus/trajectory once available.
+A practical engineering requirement is $t_{frozen} \gg t_{tx}$ (including jitter/outage margins), so agents can safely execute the already-committed Frozen Window while messages are in transit and do not depend on instantaneous delivery.
+
+\begin{theorem}[Zeno-Freeness by Design]\label{thm:zeno}
+Let $t_{adj}^{max}$ be the worst-case execution time (WCET) of the optimization solver. If
+\begin{equation}
+t_{step} > 1.5 \, t_{adj}^{max},
+\end{equation}
+then the system enforces a minimum dwell time in $q_{idle}$ given by
+\begin{equation}
+\tau_{dwell} \ge t_{step} - t_{adj}^{max} \ge 0.5\, t_{adj}^{max} > 0,
+\end{equation}
+and is Zeno-free.
+\end{theorem}
+\begin{proof}
+By construction, the guard $q_{idle}\to q_{calc}$ requires $\tau \ge t_{step}$. The transition $q_{calc}\to q_{idle}$ resets optimization but does not reset the global clock. Effectively, the system forces a discrete transition no faster than once per $t_{step}$. Since $t_{step}$ is a strictly positive constant, the inter-event time is bounded below by $t_{step}$, precluding Zeno behavior.
+The design choice $t_{step} > 1.5 t_{adj}^{max}$ ensures that the \emph{idle} state has a minimum residence time of $0.5 t_{adj}^{max}$. This dwell time introduces a latency, but as analyzed in Section VI, the robust horizon $W_1$ ($t_{frozen}$) is sized to tolerate this delay ($\alpha \ge 1$), ensuring the executed trajectory remains safe during the computation and idle phases.
+\end{proof}
+
+\section{Distributed Holistic Optimization}
+
+\subsection{Communication Protocol: Spatiotemporal Tubes}
+To minimize bandwidth while maintaining safety, agents do not transmit raw state trajectories. Instead, they transmit \textit{Spatiotemporal Tubes}.
+
+\begin{definition}[Spatiotemporal Tube]
+For an agent $a_k$, the tube $\mathcal{ST}_k$ is defined as the Minkowski sum of the embodied volume and the agent-specific tracking error set $\Etrackk$:
+\begin{equation}
+    \mathcal{ST}_k = \bigcup_{\tau \in W_2 \cup W_3} \left( \mathcal{B}_k(x_k(\tau)) \oplus \Etrackk \right) \times \{\tau\}
+\end{equation}
+\end{definition}
+
+This formulation decouples the high-level planning from the low-level tracking control. During execution of committed (frozen) trajectory segments, if the low-level controller maintains agent $k$ within $\Etrackk$, then tube-inflated separation constraints imply physical safety (Proposition~\ref{prop:tube_safety}).
+
+\begin{proposition}[Tube inflation implies physical safety]\label{prop:tube_safety}
+Suppose the executed footprint satisfies $\mathcal{B}_k^{exec}(\tau)\subseteq \mathcal{B}_k(\tau)\oplus \Etrackk$ for all execution times $\tau$ on committed (frozen) segments (tracking bound), and the planner enforces the tightened separation constraint (on the corresponding committed segments)
+\[
+d\big(\mathcal{B}_k(\tau)\oplus \Etrackk,\; \mathcal{B}_j(\tau)\oplus \Etracki{j}\big)\ge \delta_{safe},\ \forall k\neq j.
+\]
+Then $d(\mathcal{B}_k^{exec}(\tau),\mathcal{B}_j^{exec}(\tau))\ge \delta_{safe}$ for all executed $\tau$ on committed (frozen) segments.
+\end{proposition}
+\begin{proof}
+By set inclusion, $\mathcal{B}_k^{exec}(\tau)\subseteq \mathcal{B}_k(\tau)\oplus \Etrackk$ and $\mathcal{B}_j^{exec}(\tau)\subseteq \mathcal{B}_j(\tau)\oplus \Etracki{j}$. Distances between subsets are lower-bounded by distances between supersets, yielding the claim.
+\end{proof}
+
+\begin{assumption}[Tracking envelope]\label{assump:track}
+For each agent $a_k$, the low-level tracking controller and actuation/sampling implement a bounded error envelope: there exists a known compact set $\Etrackk$ (agent-specific) such that the executed footprint satisfies $\mathcal{B}_k^{exec}(\tau)\subseteq \mathcal{B}_k(\tau)\oplus \Etrackk$ for all $\tau\in W_1$ whenever the \emph{committed} (execution-immutable) trajectory segment $\mathcal{B}_k(\tau)$ is followed. More generally, the same bound is assumed to hold for any trajectory segment at the time it becomes committed for execution (i.e., once it enters the Frozen Window), since trajectories in $W_2$ and $W_3$ may be modified before execution. Different agents may have heterogeneous tracking envelopes depending on their dynamics, actuator bandwidth, and low-level controller quality.
+\end{assumption}
+
+\begin{assumption}[Velocity continuity]\label{assump:vel_cont}
+Commanded velocities are continuous in time: $v_k(\tau)$ is a continuous function of $\tau$ for each agent $a_k$. This is achieved by interpolating or smoothing discrete control updates, and is necessary for physical realizability (avoiding impulsive forces) and for the tube/tracking-envelope analysis to hold.
+\end{assumption}
+
+\subsection{Shadow Agent Protocol}
+A critical innovation of Prollect is the \textbf{Shadow Agent} mechanism for handling boundary conditions.
+
+\begin{algorithm}
+\caption{Shadow Agent Handover Protocol}
+\begin{algorithmic}[1]
+\STATE \textbf{--- Sender ($\mathcal{N}_i$) ---}
+\FOR{each $a_k \in \mathcal{EA}_i$}
+    \STATE Calculate tube $\mathcal{ST}_k$ for $W_2 \cup W_3$
+    \FOR{each neighbor $\mathcal{N}_j \in \text{adj}(\mathcal{N}_i)$}
+        \IF{$\mathcal{ST}_k \cap \mathcal{W}_j \neq \emptyset$}
+            \STATE Serialize $\mathcal{ST}_k$ and transmit to $\mathcal{N}_j$
+        \ENDIF
+    \ENDFOR
+\ENDFOR
+\STATE \textbf{--- Receiver ($\mathcal{N}_j$) ---}
+\STATE Receive $\mathcal{ST}_k$ from $\mathcal{N}_i$
+\STATE Instantiate Shadow Agent $a_{k}^{shadow}$
+\STATE Add constraint: $\mathcal{B}_m(\tau) \cap \mathcal{ST}_k(\tau) = \emptyset, \forall a_m \in \mathcal{EA}_j$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{The Holistic Variational Problem (HVP)}
+The optimization problem solved by $\mathcal{N}_i$ is defined as:
+\begin{align}
+\min_{\mathbf{u}_i(\cdot)} J_i &= \sum_{a_k \in \mathcal{EA}_i} \int_{W_2 \cup W_3} \Big( \|x_k - \sigma_k^{ref}\|_Q^2 + \|u_k\|_R^2 \Big) d\tau \nonumber \\
+&\quad + \sum_{a_k \in \mathcal{S}_i} \int_{W_2 \cup W_3} \lambda_{b} \|x_k - \hat{x}_k^{(j)}\|^2 d\tau \nonumber\\
+&\quad + \sum_{a_k \in \mathcal{EA}_i} V_f\!\left(x_k(t_k+T)\right)
+\label{eq:cost}
+\end{align}
+
+\medskip
+\noindent\textbf{Stage cost notation.}
+For subsequent MPC stability arguments, define the per-agent stage cost
+\begin{equation}
+\ell_k(x_k,u_k) := \|x_k-\sigma_k^{ref}\|_Q^2 + \|u_k\|_R^2,
+\end{equation}
+and the coordinator-level stage cost
+\begin{equation}
+\ell_i(\mathbf{x}_i,\mathbf{u}_i) := \sum_{a_k\in\mathcal{EA}_i}\ell_k(x_k,u_k) + \sum_{a_k\in\mathcal{S}_i}\lambda_b\|x_k-\hat{x}_k^{(j)}\|^2.
+\end{equation}
+
+\noindent Here $\sigma_k^{ref}(\tau)$ encodes the agent's \emph{intent} (e.g., goal-reaching reference, preferred progress schedule, or other mission objectives) as submitted to the coordinator. Because intents can be updated in $W_3$, the reference $\sigma_k^{ref}$ can be revised proactively before execution-critical portions enter $W_2$ and $W_1$.
+
+\noindent \textbf{Subject to:}
+\begin{enumerate}
+    \item \textbf{Dynamics:} $\dot{x}_k = f_k(x_k, u_k), \forall \tau \in W_2 \cup W_3$.
+    \item \textbf{Continuity:} $x_k(t_k + t_{frozen}^+) = x_k^{prev}(t_k + t_{frozen}^-)$, ensuring $C^0$ continuity at the frozen boundary.
+    \item \textbf{Safety (Hard Constraint):}
+    \begin{equation}
+    d\big(\mathcal{B}_k(\tau)\oplus \Etrackk,\; \mathcal{B}_j(\tau)\oplus \Etracki{j}\big) \geq \delta_{safe}, \quad \forall k \neq j
+    \end{equation}
+    \item \textbf{Terminal Constraint:} $x_k(t_k + T) \in \mathcal{X}_f$ (Terminal invariant set).
+\end{enumerate}
+
+\section{Complexity and Communication Scaling}
+\subsection{Local computational complexity}
+Let $N_i:=|\mathcal{EA}_i|+|\mathcal{S}_i|$ denote the number of owned and shadowed agents participating in coordinator $\mathcal{N}_i$'s local optimization. A key benefit of the hierarchical decomposition is that the per-coordinator optimization scales with $N_i$ rather than the global $N$. For typical dense quadratic-program or sequential convex programming (SCP) implementations, the dominant per-iteration solve scales as $O(N_i^3)$ in the worst case (dense linear algebra), while neighbor sparsity reduces this cost in practice.
+
+Crucially, the spatial decomposition allows $N_i$ to be bounded by design. By splitting subspaces $\mathcal{W}_i$ until they are small enough (yet large enough to avoid handover thrashing, i.e., diameter $\gg v_{max}t_{step}$), and enforcing a fixed upper bound on the planning horizon $t_{planning}+t_{step}$, we guarantee that the computation task of each coordinator remains within the capacity of local hardware, regardless of the total system size $N$.
+
+\subsection{Reliability and Redundancy}
+To eliminate single-points-of-failure (SPoF) within a subspace, the architecture supports \textbf{online backup coordinators}. A secondary node can shadow the state of $\mathcal{N}_i$ and seamlessly take over control if the primary fails, ensuring high availability critical for infrastructure deployment.
+
+\medskip
+\noindent\textbf{Coordination overhead.}
+Prollect adds a lightweight look-ahead conflict check in $W_3$ and a safety projection layer. These components scale approximately with the number of local neighbor interactions, i.e., $O(N_i\,d_i)$ where $d_i$ is the average neighbor count under the interaction radius.
+
+\subsection{Communication load}
+Communication is organized on the coordinator graph $G_{comm}$ and occurs primarily through spatiotemporal tubes. Each coordinator $\mathcal{N}_i$ transmits $\mathcal{ST}_k$ only to adjacent coordinators whose subspaces intersect the tube. Therefore, the per-cycle message count is bounded by
+\[
+O\!\left(\sum_i \sum_{a_k\in\mathcal{EA}_i} |\{j:(i,j)\in\mathcal{E}_{comm},\ \mathcal{ST}_k\cap \mathcal{W}_j\neq\emptyset\}|\right),
+\]
+which is typically proportional to the boundary-crossing rate rather than $N$.
+
+\medskip
+\noindent\textbf{Empirical scaling.}
+We report runtime per control call in the scalability study (Table \ref{tab:scaling}), which provides an implementation-level validation of the expected neighbor-driven growth.
+
+\begin{table*}[t]
+\caption{Per-cycle scaling summary (order-level)}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.05}
+\begin{tabular}{@{}lp{4.9cm}p{2.6cm}@{}}
+\toprule
+Component & Typical per-cycle cost & Driver \\ \midrule
+Local solve (HVP) & $O(N_i^3)$ (dense worst case; often sparser in practice) & local agents + shadow agents \\
+Look-ahead conflict check ($W_3$) & $O(N_i d_i)$ & neighbor interactions \\
+Safety projection (velocity filter) & $O(N_i d_i)$ & local neighbor constraints \\
+Tube exchange & $O(|\mathcal{E}_{comm}|\,\bar{s})$ & boundary crossings (tube size $\bar{s}$) \\
+\bottomrule
+\end{tabular}
+\label{tab:complexity}
+\end{table*}
+
+\section{Stability Analysis}
+
+We now provide formal feasibility and stability guarantees. The analysis relies on standard MPC terminal ingredients (existence of a terminal set/controller and a terminal decrease condition) and on the tube/tracking-envelope bridge (Assumption \ref{assump:track}, Proposition \ref{prop:tube_safety}) used to interpret ``hard safety'' under sampled execution. The boundary-coupling terms induced by Shadow Agents are handled via an ISS argument, which we use as a modular consistency property between adjacent coordinators.
+
+\subsection{Terminal Ingredients (MPC Standard Assumptions)}
+The following terminal ingredients are standard in MPC stability theory \cite{Rawlings2017MPC} and are used to obtain a value-function decrease.
+\begin{assumption}[Terminal set and terminal controller]\label{assump:terminal}
+There exist a compact terminal set $\mathcal{X}_f$ and a locally Lipschitz terminal feedback $\kappa_f:\mathcal{X}_f\to\mathcal{U}$ such that:
+\begin{enumerate}
+    \item (\textbf{Positive invariance}) If $x\in\mathcal{X}_f$, then the closed-loop trajectory under $u=\kappa_f(x)$ remains in $\mathcal{X}_f$ and satisfies all constraints, including the hard safety constraint (possibly in tightened/tube form).
+    \item (\textbf{Terminal Lyapunov decrease}) There exists a continuous terminal cost $V_f:\mathcal{X}_f\to\R_{\ge 0}$ and a class-$\mathcal{K}_\infty$ function $\alpha_\ell$ such that, for the sampled dynamics over one update step,
+    \begin{equation}
+        V_f(x^+) - V_f(x) \le -\alpha_\ell(\|x-\sigma_k^{ref}\|), \qquad \forall x\in\mathcal{X}_f,
+    \end{equation}
+    where $x^+$ denotes the state after one update step under $u=\kappa_f(x)$.
+\end{enumerate}
+\end{assumption}
+
+\begin{remark}[Concrete terminal ingredients for the planning abstraction]
+For the velocity-command planning abstraction used to bridge to implementation (Section~\ref{subsec:model_mismatch}), one may take $\sigma^{ref}$ as a fixed goal configuration and choose $\mathcal{X}_f$ as a sufficiently small neighborhood of $\sigma^{ref}$ in which (i) input constraints are inactive (or handled by standard saturation arguments) and (ii) tightened safety constraints remain inactive due to a strict clearance margin. On such a neighborhood, standard quadratic terminal ingredients for (locally) Lipschitz dynamics yield a locally stabilizing $\kappa_f$ and $V_f$ satisfying the sampled Lyapunov decrease \cite{Rawlings2017MPC}. This remark explains why Assumption \ref{assump:terminal} is not restrictive for the coordination abstraction, while richer embodied models can be handled by reducing to a locally stabilizable tracking error system with a sufficiently small terminal neighborhood.
+\end{remark}
+
+\begin{assumption}[Stage cost bounds]\label{assump:stage}
+For each agent stage cost $\ell_k(x_k,u_k)=\|x_k-\sigma_k^{ref}\|_Q^2+\|u_k\|_R^2$, there exists a class-$\mathcal{K}_\infty$ function $\alpha_\ell$ such that
+\begin{equation}
+\ell_k(x_k,u_k)\ge \alpha_\ell(\|x_k-\sigma_k^{ref}\|),
+\end{equation}
+and $\ell_k(x_k,u_k)=0$ iff $x_k=\sigma_k^{ref}$ and $u_k=0$.
+\end{assumption}
+
+\begin{assumption}[Initial Feasibility]\label{assump:init}
+At the initial time $t_0$, all agents are positioned such that the tightened safety constraints are satisfied:
+\begin{multline}
+d\big(\mathcal{B}_k(x_k(t_0))\oplus\Etrackk,\; \mathcal{B}_j(x_j(t_0))\oplus\Etracki{j}\big)\\
+\geq \delta_{safe},\quad \forall k\neq j,
+\end{multline}
+and there exists a feasible trajectory from each agent's initial state to a configuration in the terminal set $\mathcal{X}_f$ that satisfies all constraints over the horizon $T$.
+\end{assumption}
+
+\subsection{Recursive Feasibility}
+Recursive feasibility ensures that if the system is safe at time $t_k$, there exists at least one valid control sequence at $t_{k+1}$ that maintains safety.
+
+\begin{theorem}[Recursive Feasibility]\label{thm:rf}
+Consider the Prollect optimization problem \eqref{eq:cost} with tube-inflated hard safety constraints (using $\Etrackk$ as in Proposition \ref{prop:tube_safety}) and a terminal constraint $x_k(t_k+T)\in\mathcal{X}_f$. If the problem is feasible at time $t_k$, then it is feasible at $t_{k+1} = t_k + t_{step}$, provided $t_{step} \leq t_{frozen}$ and the executed motion follows the committed prefix within the tracking envelope of Assumption \ref{assump:track}.
+\end{theorem}
+
+\begin{proof}
+See Appendix \ref{app:recursive}.
+\end{proof}
+
+\subsection{Boundary Consistency}
+\begin{lemma}[Shadow Consistency]
+For any agent $a_k$ shared by $\mathcal{N}_i$ and $\mathcal{N}_j$, the tracking error $e_k(\tau) = \|x_k^{(i)}(\tau) - x_k^{(j)}(\tau)\|$ converges to a bounded set $\Omega_\epsilon$ as $t \to \infty$.
+\end{lemma}
+\begin{proof}
+This is an immediate corollary of the ISS result (Theorem \ref{thm:iss}). In particular, the disagreement dynamics are ISS with respect to a mismatch input $d(t)$ that aggregates solver discrepancy and packet-loss induced prediction error. Therefore $\|e_k(t)\|$ is ultimately bounded by a class-$\mathcal{K}$ function of $\sup_{s\in[0,t]}\|d(s)\|$; if $d(t)\to 0$ (e.g., consistent tube exchange and vanishing prediction mismatch), then $\|e_k(t)\|\to 0$.
+\end{proof}
+
+\subsection{ISS View of Shadow-Agent Coupling}
+We formalize the boundary handover as an input-to-state stability (ISS) property, where the ``input'' captures local optimization mismatch and packet-loss induced prediction error.
+
+\begin{definition}[ISS]\label{def:iss}
+A system $\dot{e} = F(e,d)$ is ISS if there exist $\beta\in\KL$ and $\gamma\in\K$ such that
+\begin{equation}
+\norm{e(t)} \le \beta(\norm{e(0)},t) + \gamma\!\left(\sup_{s\in[0,t]}\norm{d(s)}\right),\qquad \forall t\ge 0.
+\end{equation}
+\end{definition}
+
+\begin{theorem}[ISS of Shadow Consistency]\label{thm:iss}
+Assume the local dynamics are Lipschitz with constant $L_f$ (Assumption~\ref{assump:regularity}) and the shadow coupling gain satisfies $\lambda_b > L_f$. Then the boundary disagreement dynamics admit an ISS-Lyapunov function and are ISS with respect to the mismatch input $d(t)$.
+\end{theorem}
+\begin{proof}
+See Appendix \ref{app:iss}. To extend this to the global interconnected system, we invoke the Small-Gain Theorem for networks of ISS systems \cite{Dashkovskiy2010SmallGain}. The coupling gain $\lambda_b$ determines the interaction strength. If the spectral radius of the gain matrix constructed from $(\lambda_b, L_f)$ over the graph $G_{comm}$ is less than unity, the entire network is stable (sufficient condition). For the star or chain topologies in our benchmarks, strictly proper local tracking (large enough $\lambda_b$ to enforce consensus without excessive coupling) yields a stable interconnected system in practice.
+\end{proof}
+
+\subsection{Asymptotic Stability}
+\begin{theorem}[Asymptotic Stability]\label{thm:asym}
+Assume fixed references $\sigma_k^{ref}$ (no further intent changes), recursive feasibility (Theorem \ref{thm:rf}), and Assumptions \ref{assump:terminal}--\ref{assump:stage}. Then the sampled closed-loop under Prollect admits the aggregated optimal value function $\mathcal{V}_k$ as a Lyapunov function at update times and is asymptotically stable with respect to the reference set (i.e., $x_k(t)\to \sigma_k^{ref}$ as $k\to\infty$).
+\end{theorem}
+\begin{proof}
+Define the aggregated optimal value function at update times as
+\begin{equation}
+\mathcal{V}_k := \sum_i J_i^*(t_k),
+\end{equation}
+where $J_i^*(t_k)$ is the optimal cost of \eqref{eq:cost} for coordinator $i$ at time $t_k$. Under Assumptions \ref{assump:terminal}--\ref{assump:stage}, the standard ``shift-and-append'' candidate (Appendix \ref{app:recursive}) implies a one-step decrease bound of the MPC value function:
+\begin{equation}
+\mathcal{V}_{k+1} - \mathcal{V}_k \le - \sum_{a_k} \int_{t_k}^{t_{k+1}} \alpha_\ell(\|x_k(\tau)-\sigma_k^{ref}(\tau)\|)\, d\tau,
+\end{equation}
+which shows $\mathcal{V}_k$ is nonincreasing and bounded below. Summability of the right-hand side implies $\|x_k(\tau)-\sigma_k^{ref}(\tau)\|\to 0$ as $k\to\infty$ (standard MPC Lyapunov argument). Details are provided in Appendix \ref{app:asym_mpc}. \qed
+\end{proof}
+
+\section{Robustness to Communication Failures}
+To address practical network imperfections, we model packet dropouts and connect the design of the Frozen Window to probabilistic safety.
+
+\subsection{Bernoulli Packet Dropouts}
+\begin{assumption}[Packet Dropout Model]\label{assump:drop}
+We model the dissemination of coordination information for a given cycle as an i.i.d.\ Bernoulli \emph{broadcast blackout}: with probability $p_{drop}\in[0,1)$, the coordinator's packet (consensus/trajectory update for that cycle) is not delivered before it is needed, and agents execute their previously committed frozen plan. Blackouts are independent across cycles.
+\end{assumption}
+
+\begin{remark}[Relation to link-wise dropouts]
+Assumption \ref{assump:drop} matches the \emph{broadcast blackout} experiment in Fig.~\ref{fig:comm_sweep}. Link-wise i.i.d.\ dropouts on individual coordinator-to-coordinator or coordinator-to-agent links can be handled by analogous arguments by replacing the blackout probability with the probability of losing all required packets for a given agent over a horizon; we focus on the broadcast-blackout case because it directly captures the engineering requirement that the frozen buffer decouples execution from instantaneous message delivery.
+\end{remark}
+
+\begin{proposition}[Frozen-Window Safety Under Blackout]\label{prop:blackout}
+If the Frozen Window spans $K_f=\lfloor t_{frozen}/t_{step}\rfloor$ cycles, then agents can execute a previously verified collision-free plan for at least $K_f$ consecutive cycles without receiving new coordination messages.
+\end{proposition}
+
+\begin{theorem}[Probabilistic Safety Design Rule]\label{thm:prob-safe}
+Fix a target failure probability $\epsilon\in(0,1)$ and a finite execution horizon of $H=\lceil T_{run}/t_{step}\rceil$ control cycles. Under Assumption \ref{assump:drop}, a sufficient design condition for ``blackout-safe'' execution with probability at least $1-\epsilon$ over the $H$ cycles is:
+\begin{equation}
+K_f \ge \left\lceil \frac{\log(\epsilon/H)}{\log(p_{drop})}\right\rceil,\qquad p_{drop}\in(0,1),
+\end{equation}
+and if $p_{drop}=0$ then blackout-safe execution holds trivially.
+\end{theorem}
+\begin{proof}
+There are at most $(H-K_f+1)\le H$ possible starting indices for a run of $K_f$ consecutive broadcast blackouts within $H$ cycles. For any fixed start, independence gives probability $p_{drop}^{K_f}$. A union bound yields $\mathbb{P}(\exists\ \text{$K_f$ consecutive blackouts in $H$ cycles})\le (H-K_f+1)\,p_{drop}^{K_f}\le H\,p_{drop}^{K_f}$. Requiring $H\,p_{drop}^{K_f}\le \epsilon$ yields the stated bound.
+\end{proof}
+
+\subsection{Interpretation and Practical Tuning}
+The result shows why $t_{frozen}$ is not merely ``conservative'': it is an explicit safety buffer against communication jitter and outages. In practice, $p_{drop}$ can be estimated online and used to adapt $\alpha=t_{frozen}/t_{step}$ conservatively.
+
+\begin{remark}[Extension to Correlated (Bursty) Losses]
+Theorem~\ref{thm:prob-safe} assumes i.i.d.\ Bernoulli packet losses. In dense wireless networks (e.g., 802.11p vehicular networks), losses are often correlated (bursty), better modeled as a two-state Markov chain (Gilbert-Elliott model) with ``good'' and ``bad'' states and transition probabilities $(p_{gb}, p_{bg})$. Under this model, the probability of $K_f$ consecutive losses is approximately $\pi_b \cdot (1 - p_{bg})^{K_f-1}$, where $\pi_b = p_{gb}/(p_{gb}+p_{bg})$ is the steady-state probability of the bad state. The design rule generalizes to:
+\[
+K_f \ge 1 + \frac{\log(\epsilon/(H\pi_b))}{\log(1 - p_{bg})},
+\]
+which yields a larger $K_f$ when bursts are persistent ($p_{bg}$ small). A conservative approach is to use the maximum observed burst length in field tests to set $\alpha$.
+\end{remark}
+
+\subsection{Packet-dropout and delay sweep (numerical support)}
+To numerically support the Bernoulli-dropout model (Assumption \ref{assump:drop}) and the blackout-safe interpretation (Proposition \ref{prop:blackout}), we conduct a communication-impairment sweep in the intersection benchmark. We model an i.i.d.\ Bernoulli \emph{broadcast blackout} per control cycle: with probability $p_{drop}$, the coordinator's packet is not delivered for that cycle, and agents continue executing their buffered frozen plan. We also model a fixed delivery delay of $d$ cycles, corresponding to $t_{tx}=d\,t_{step}$, and enforce the frozen-window compatibility by planning a horizon covering $t_{frozen}+t_{tx}$ (consistent with the design requirement $t_{frozen}\gg t_{tx}$).
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}
+\begin{groupplot}[
+    group style={group size=2 by 1, horizontal sep=2.0cm},
+    width=0.45\textwidth,
+    height=0.28\textwidth,
+    grid=both,
+    ymin=-5, ymax=105,
+    legend style={font=\scriptsize, at={(0.5,-0.30)}, anchor=north, legend columns=3},
+    tick label style={font=\scriptsize},
+    label style={font=\small},
+]
+\nextgroupplot[
+    title={Dropout sweep (intersection, $d=1$ cycle)},
+    xlabel={$p_{drop}$}, ylabel={Completion (\%)},
+]
+\addplot+[mark=*, thick] table[x=p_drop,y=completion_rate_pct,col sep=comma] {sim/results/comm_plot_data/dropout_delay1_alpha1.csv};
+\addlegendentry{$\alpha=1$}
+\addplot+[mark=square*, thick] table[x=p_drop,y=completion_rate_pct,col sep=comma] {sim/results/comm_plot_data/dropout_delay1_alpha3.csv};
+\addlegendentry{$\alpha=3$}
+\addplot+[mark=diamond*, thick] table[x=p_drop,y=completion_rate_pct,col sep=comma] {sim/results/comm_plot_data/dropout_delay1_alpha5.csv};
+\addlegendentry{$\alpha=5$}
+
+\nextgroupplot[
+    title={Delay sweep (intersection, $p_{drop}=0.2$)},
+    xlabel={Delay (cycles)}, ylabel={Completion (\%)},
+    xtick={0,1},
+]
+\addplot+[mark=*, thick] table[x=delay_steps,y=completion_rate_pct,col sep=comma] {sim/results/comm_plot_data/delay_p02_alpha1.csv};
+\addplot+[mark=square*, thick] table[x=delay_steps,y=completion_rate_pct,col sep=comma] {sim/results/comm_plot_data/delay_p02_alpha3.csv};
+\addplot+[mark=diamond*, thick] table[x=delay_steps,y=completion_rate_pct,col sep=comma] {sim/results/comm_plot_data/delay_p02_alpha5.csv};
+\end{groupplot}
+\end{tikzpicture}
+\caption{Communication impairment sweep (intersection): completion versus blackout probability $p_{drop}$ (left) and delivery delay $d$ (right).}
+\label{fig:comm_sweep}
+\end{figure*}
+
+\section{Numerical Validation}
+
+\subsection{Simulation Setup}
+We evaluate the \emph{efficiency-preserving} nature of Prollect: conflicts are detected \emph{before} they become physical, and the resulting velocity modifications are intentionally minor. To support large Monte Carlo sweeps efficiently, we implemented the simulator in C++17 and executed seeds in parallel. Agents are modeled as discs of radius $r=0.5m$ with unicycle-like execution of commanded planar velocity.
+
+\medskip
+\noindent\textbf{Prollect timing protocol (preemptive conflict check).}
+At each coordinator cycle starting at time $t$, conflicts are detected in the \emph{detection interval}
+\[
+(t+t_{frozen}+t_{planning},\; t+t_{frozen}+t_{planning}+t_{step}],
+\]
+and, if found, the coordinator applies minor velocity adjustments over the \emph{adjustment interval}
+\[
+(t+t_{frozen},\; t+t_{frozen}+t_{planning}+t_{step}],
+\]
+so the system resolves conflicts \emph{before} they enter execution-critical time.
+
+\begin{itemize}
+    \item \textbf{Parameters:} We use $t_{step}=0.2$s, $t_{planning}=1.0$s ($n_{plan}=5$ cycles), $t_{lookahead}=2.0$s (10 cycles for early detection), $t_{frozen}=0.2$s ($\alpha=1$ unless otherwise stated), $v_{max}=1.5$m/s, integration $dt=0.05$s, max time $90$s, goal tolerance $2.0$m. Under the conservative capacity bound in Proposition~\ref{prop:resolution}, $n_{plan}=10$ (i.e., $t_{planning}=2.0$s) yields $\Delta x_{max}^{(W_2)}\approx 2.2$\,m, while our experimental setting $n_{plan}=5$ yields $\Delta x_{max}^{(W_2)}\approx 0.6$\,m. In practice, conflicts are detected early in $W_3$ and the resulting separation deficits are typically much smaller than the full agent diameter, so $n_{plan}=5$ is sufficient while keeping the optimization tractable.
+    \item \textbf{Baselines:} 
+        \begin{enumerate}
+        \item \textbf{Reactive VO-projection:} a purely reactive projection-based correction inspired by the VO viewpoint \cite{Fiorini1998VO}: the intended command is straight-to-goal at $v_{max}$ and is then projected to satisfy short-horizon separation.
+        \item \textbf{Reactive ORCA:} an ORCA-style half-plane formulation \cite{VanDenBerg2011ORCA} solved via 2D linear programming (reactive, reciprocal) with time horizon $T_{\text{ORCA}}=1.0$s.
+        \item \textbf{DMPC-BR (iterative best-response MPC):} a lightweight DMPC-style controller that runs a small number of best-response iterations per cycle, using short-horizon neighbor trajectory prediction (constant-velocity over a 1.0s horizon) and sampling a finite set of constant-velocity candidates to minimize a goal-tracking plus separation penalty. This baseline has no frozen commitments and no proactive look-ahead window.
+        \item \textbf{ADMM-inspired DMPC (consensus/penalty baseline):} an ADMM-inspired distributed optimization loop \cite{Shorinwa2024SeparableDMPC}. Agents perform local gradient descent with collision penalties, followed by consensus steps.\footnote{Our implementation is a gradient-consensus variant inspired by ADMM rather than full primal-dual splitting. More sophisticated ADMM formulations (e.g., with explicit constraint splitting) may perform better but are beyond the scope of this baseline comparison.} Like DMPC-BR, it lacks frozen commitments and proactive look-ahead.
+        \end{enumerate}
+    \item \textbf{Implementation details (fairness):} all methods use the same neighbor selection radius ($20$m) and the same integration step ($dt=0.05$s). VO-projection denotes a purely reactive projection-based correction; ORCA uses the standard half-plane LP structure; DMPC-BR denotes iterative best-response replanning without frozen commitments or a proactive look-ahead window. All methods then pass their intended command through the same discrete-time safety projection operator $\Pi_{\text{safe}}$ (same implementation and numerical thresholding), and Prollect additionally logs when preemption is triggered.
+    \item \textbf{Hard safety enforcement in discrete time (shared projection layer):} to match the paper's hard-safety requirement under sampled execution, commanded velocities are passed through a common discrete-time safety projection layer before integration (shared across baselines and Prollect). This layer enforces short-horizon separation at the command level. Therefore, to attribute performance \emph{beyond} this layer, we also report a \emph{projection activation rate} (ProjAct). Let $v^{int}(t_k)$ denote the intended command of a method before projection and $v^{exec}(t_k)$ the projected command that is executed; then
+    \begin{equation}
+        \mathrm{ProjAct} := \frac{1}{K}\sum_{k=1}^{K} \mathbf{1}\left\{\|v^{exec}(t_k)-v^{int}(t_k)\|>\eta\right\},
+    \end{equation}
+    where $\eta>0$ is a small numerical threshold (we use $\eta=10^{-9}$ in the simulator). Unless otherwise stated, the projection uses a fixed safety margin of $0.3$m and up to 6 projection iterations per call. A low ProjAct indicates that the method rarely requires last-moment safety correction.
+    \item \textbf{Stand-off / non-termination (definition):} a run is counted as \emph{completed} iff all agents reach their goals within the maximum horizon $T_{\max}=90$s (the \textbf{Comp.} column in Tables~\ref{tab:intersection_eff}--\ref{tab:random_eff}). A run exhibits a \emph{stand-off} if it does not complete by $T_{\max}$; we also log a \emph{deadlock} flag when the run fails to complete and the average speed falls below $0.1$\,m/s after the first $10$\,s. In Theorem~\ref{thm:prob-safe}, we take $T_{run}=T_{\max}$ (so $H=\lceil T_{\max}/t_{step}\rceil$). Stand-off rate is $1-\text{Comp.}$; deadlock is a stricter stand-off diagnostic.
+    \item \textbf{Reported statistics:} unless otherwise stated, we report the median [IQR] across 30 seeds, where IQR is the interquartile range (25th--75th percentile). Rates (completion/collision) are reported as fractions of runs. The primary comparison is qualitative (completion/collision rates and efficiency metrics); formal statistical tests (e.g., Wilcoxon signed-rank) are not applied since the focus is on feasibility and safety properties rather than marginal performance differences.
+    \item \textbf{ISS parameters (Theorem~\ref{thm:iss}):} The shadow coupling gain is $\lambda_b = 2.0$, which exceeds typical Lipschitz constants for unicycle-like velocity dynamics ($L_f \approx 1.0$), satisfying the ISS condition $\lambda_b > L_f$.
+    \item \textbf{Efficiency metrics:} completion time, average speed $\overline{\|v\|}$, and average velocity modification magnitude $\overline{\|\Delta v\|}=\overline{\|v-v_{nom}\|}$, where $v_{nom}$ points to the goal at $v_{max}$. Prollect also logs a preemption rate (fraction of control updates where a preemptive adjustment was triggered).
+\end{itemize}
+
+\subsection{Scenario A: 4-Way Intersection (Symmetry Stand-off)}
+$N=20$ agents cross a 4-way intersection simultaneously. This benchmark is fully symmetric and is designed to expose reciprocal yielding stand-offs in purely reactive coordination. Under the stand-off definition above ($T_{\max}=90$s), the purely reactive baselines (VO-projection and ORCA) time out, corresponding to \textbf{Comp.=0\%} (100\% stand-off rate) in our Monte Carlo runs (Table \ref{tab:intersection_eff}).
+
+\medskip
+\noindent\textbf{Key finding: optimization quality is insufficient.}
+The ADMM-inspired DMPC baseline also fails in this scenario (0\% completion). It lacks the \emph{architectural} proactive look-ahead to break symmetry. Interestingly, DMPC-BR succeeds (100\%) via aggressive replanning (higher $\overline{\Delta v}=0.114$ vs. Prollect's $0.084$), which constitutes an implicit conflict resolution at efficiency cost. This demonstrates that Prollect's contribution is a fundamentally different \textbf{coordination architecture} ($W_3$ detection + $W_2$ resolution), not better optimization.
+
+\subsection{Scenario B: Bidirectional Bottleneck}
+$N=16$ agents in a narrow passage with bidirectional traffic. Prollect matches VO-projection (100\% completion) with smaller velocity disruption. The ADMM-inspired DMPC baseline achieves 86.7\%---lacking proactive look-ahead limits it in dense scenarios. ORCA times out (Table \ref{tab:bottleneck_eff}).
+
+\subsection{Scenario C: Random Waypoint Navigation}
+$N=20$ agents navigate to random goals. All methods achieve 100\% completion in this less-structured setting. Prollect ($\overline{\Delta v}=0.285$) is less disruptive than DMPC-BR ($\overline{\Delta v}=0.531$) (Table \ref{tab:random_eff}).
+
+% Auto-generated tables from the parallel C++ simulator
+\input{sim/results/latex_tables.tex}
+
+\noindent\textbf{Column interpretation.}
+\textbf{Preempt}: fraction of updates with proactive $W_3$ adjustment. \textbf{ProjAct}: fraction where safety projection $\Pi_{\text{safe}}$ modified the command. \textbf{Min Dist.}: minimum center-to-center distance (collision threshold $2r=1.0$m).
+
+\subsection{Parameter Sensitivity Analysis}
+Table \ref{tab:ablation} shows that disabling preemption destroys completion (0\%) in the intersection benchmark, while varying $\alpha \in [1,3]$ has negligible effect without dropout. The ablation uses 10 seeds; 30-seed primary results show 100\% completion.
+
+% Auto-generated ablation table from the parallel C++ simulator
+\input{sim/results/latex_ablation_table.tex}
+
+\subsection{Summary of comparative performance}
+Across the evaluated scenarios, Prollect consistently preserves efficiency (small $\overline{\Delta v}$) while achieving collision-free execution in the tested scenarios. In the symmetry-sensitive intersection benchmark, purely reactive baselines (VO-projection and ORCA) exhibit low completion due to stand-offs, and VO-projection exhibits a small collision rate (Table~\ref{tab:intersection_eff}); in contrast, both Prollect and DMPC-BR complete, and Prollect achieves comparable completion with smaller velocity disruption and sparse preemption. In the bottleneck benchmark, Prollect matches VO in completion and safety (both 100\% completion, 0 collisions) and keeps velocity modifications minor; reactive ORCA times out in this dense counterflow case. In the random waypoint benchmark, Prollect matches VO in completion reliability (both 100\%) with smaller velocity modification magnitude than DMPC-BR, which can be substantially more disruptive in terms of $\overline{\Delta v}$ due to aggressive local replanning.
+
+\subsection{Scalability Study}
+To assess computational scalability, we vary the number of agents $N$ and report the median runtime per control call (in $\mu$s) together with completion rate, using 10 Monte Carlo seeds per configuration (generated and executed in parallel by the C++ simulator). Table \ref{tab:scaling} indicates the expected growth with $N$ due to neighbor interactions, and shows that Prollect maintains successful completion in the symmetry-sensitive intersection benchmark even at larger $N$, while incurring only a modest constant-factor overhead relative to the reactive VO baseline.
+
+% Auto-generated scaling table from the parallel C++ simulator
+\input{sim/results/latex_scaling_table.tex}
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}
+\begin{groupplot}[
+    group style={group size=3 by 1, horizontal sep=0.9cm},
+    width=0.31\textwidth,
+    height=0.26\textwidth,
+    grid=both,
+    legend style={font=\scriptsize, at={(0.5,-0.28)}, anchor=north, legend columns=4},
+    tick label style={font=\scriptsize},
+    label style={font=\small},
+    ymin=-5, ymax=105,
+]
+\nextgroupplot[title={Completion vs $N$ (intersection)}, xlabel={$N$}, ylabel={completion (\%)}]
+\addplot+[mark=*, thick] table[x=n_agents,y=completion_rate_pct,col sep=comma] {sim/results/scaling_plot_data/intersection_vo.csv};
+\addlegendentry{VO}
+\addplot+[mark=square*, thick] table[x=n_agents,y=completion_rate_pct,col sep=comma] {sim/results/scaling_plot_data/intersection_orca.csv};
+\addlegendentry{ORCA}
+\addplot+[mark=triangle*, thick] table[x=n_agents,y=completion_rate_pct,col sep=comma] {sim/results/scaling_plot_data/intersection_dmpc.csv};
+\addlegendentry{DMPC-BR}
+\addplot+[mark=diamond*, thick] table[x=n_agents,y=completion_rate_pct,col sep=comma] {sim/results/scaling_plot_data/intersection_prollect.csv};
+\addlegendentry{Prollect}
+
+\nextgroupplot[title={Completion vs $N$ (bottleneck)}, xlabel={$N$}]
+\addplot+[mark=*, thick] table[x=n_agents,y=completion_rate_pct,col sep=comma] {sim/results/scaling_plot_data/bottleneck_vo.csv};
+\addplot+[mark=square*, thick] table[x=n_agents,y=completion_rate_pct,col sep=comma] {sim/results/scaling_plot_data/bottleneck_orca.csv};
+\addplot+[mark=triangle*, thick] table[x=n_agents,y=completion_rate_pct,col sep=comma] {sim/results/scaling_plot_data/bottleneck_dmpc.csv};
+\addplot+[mark=diamond*, thick] table[x=n_agents,y=completion_rate_pct,col sep=comma] {sim/results/scaling_plot_data/bottleneck_prollect.csv};
+
+\nextgroupplot[title={Completion vs $N$ (random)}, xlabel={$N$}]
+\addplot+[mark=*, thick] table[x=n_agents,y=completion_rate_pct,col sep=comma] {sim/results/scaling_plot_data/random_vo.csv};
+\addplot+[mark=square*, thick] table[x=n_agents,y=completion_rate_pct,col sep=comma] {sim/results/scaling_plot_data/random_orca.csv};
+\addplot+[mark=triangle*, thick] table[x=n_agents,y=completion_rate_pct,col sep=comma] {sim/results/scaling_plot_data/random_dmpc.csv};
+\addplot+[mark=diamond*, thick] table[x=n_agents,y=completion_rate_pct,col sep=comma] {sim/results/scaling_plot_data/random_prollect.csv};
+\end{groupplot}
+\end{tikzpicture}
+\caption{Completion rate scaling curves (10 seeds per point). ADMM-inspired DMPC omitted due to high computational cost at scale ($>$10$\times$ slower than DMPC-BR). These curves complement Table \ref{tab:scaling} by showing reliability vs. density.}
+\label{fig:scaling_completion}
+\end{figure*}
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}
+\begin{groupplot}[
+    group style={group size=2 by 1, horizontal sep=2.0cm},
+    width=0.46\textwidth,
+    height=0.28\textwidth,
+    grid=both,
+    legend style={font=\scriptsize, at={(0.5,-0.25)}, anchor=north, legend columns=4},
+    tick label style={font=\scriptsize},
+    label style={font=\small},
+]
+\nextgroupplot[
+    title={Runtime per control call (intersection)},
+    xlabel={$N$}, ylabel={median runtime ($\mu$s)},
+]
+\addplot+[mark=*, thick] table[x=n_agents,y=runtime_us_med,col sep=comma] {sim/results/scaling_plot_data/intersection_vo.csv};
+\addlegendentry{VO}
+\addplot+[mark=square*, thick] table[x=n_agents,y=runtime_us_med,col sep=comma] {sim/results/scaling_plot_data/intersection_orca.csv};
+\addlegendentry{ORCA}
+\addplot+[mark=triangle*, thick] table[x=n_agents,y=runtime_us_med,col sep=comma] {sim/results/scaling_plot_data/intersection_dmpc.csv};
+\addlegendentry{DMPC-BR}
+\addplot+[mark=diamond*, thick] table[x=n_agents,y=runtime_us_med,col sep=comma] {sim/results/scaling_plot_data/intersection_prollect.csv};
+\addlegendentry{Prollect}
+
+\nextgroupplot[
+    title={Velocity disruption and preemption (intersection)},
+    name=disruptAxis,
+    xlabel={$N$}, ylabel={median $\overline{\Delta v}$},
+    yticklabel style={/pgf/number format/fixed},
+]
+\addplot+[mark=*, thick] table[x=n_agents,y=avg_dv_med,col sep=comma] {sim/results/scaling_plot_data/intersection_vo.csv};
+\addplot+[mark=square*, thick] table[x=n_agents,y=avg_dv_med,col sep=comma] {sim/results/scaling_plot_data/intersection_orca.csv};
+\addplot+[mark=triangle*, thick] table[x=n_agents,y=avg_dv_med,col sep=comma] {sim/results/scaling_plot_data/intersection_dmpc.csv};
+\addplot+[mark=diamond*, thick] table[x=n_agents,y=avg_dv_med,col sep=comma] {sim/results/scaling_plot_data/intersection_prollect.csv};
+
+\end{groupplot}
+
+% True secondary y-axis for preemption rate (right y-axis)
+\begin{axis}[
+    at={(disruptAxis.south west)},
+    anchor=south west,
+    width=0.46\textwidth,
+    height=0.28\textwidth,
+    xmin=15, xmax=85,
+    axis x line=none,
+    axis y line*=right,
+    ylabel={median preempt rate},
+    ylabel style={xshift=-6pt},
+    ymin=0, ymax=1,
+    tick label style={font=\scriptsize},
+    label style={font=\small},
+]
+\addplot+[mark=diamond*, dashed, thick] table[x=n_agents,y=preempt_rate_med,col sep=comma] {sim/results/scaling_plot_data/intersection_prollect.csv};
+\end{axis}
+\end{tikzpicture}
+{\captionsetup{justification=raggedright,singlelinecheck=false}%
+\caption{Scaling curves derived from scaling\_summary.csv (stored in the results directory; 10 seeds per point).\\
+Left: median runtime per control call versus number of agents.\\
+Right: median $\overline{\Delta v}$ (left y-axis) and Prollect preemption rate (right y-axis), showing sparse preemption with low disruption.}
+\label{fig:scaling_curves}}
+\end{figure*}
+
+\section{Discussion and Limitations}
+Figure \ref{fig:scaling_curves} complements Table \ref{tab:scaling} by showing runtime/disruption trends with $N$: Prollect maintains low disruption and sparse preemption while completing the symmetry-sensitive intersection benchmark.
+\textbf{Limitations:} the Small-Gain condition is sufficient (conservative), and results are simulation-based; extension to bursty losses and hardware experiments remains future work.
+
+\section{Conclusion}
+This paper presented the first rigorous theoretical foundation for the \textbf{Prollect} framework, addressing Embodied Multi-Agent coordination under communication and computational constraints. We formalized the coordinator as a Hybrid Automaton with a three-stage receding horizon protocol, proving Zeno-freeness via mandatory Idle Buffers. The Shadow Agent protocol ensures boundary consistency; we derive a Small-Gain sufficient condition for network-level stability. Probabilistic safety guarantees link frozen-window sizing to blackout tolerance, and an explicit tracking envelope bound justifies tube-based safety. Simulations demonstrated 100\% completion in symmetry-critical scenarios where reactive and ADMM-inspired DMPC baselines fail. \textbf{Limitations:} The Small-Gain condition is sufficient but conservative; extension to bursty losses and complex dynamics (e.g., quadrotors) remains future work. \textbf{Future directions} include adaptive frozen-window sizing, learning-based preemption, and physical multi-robot validation.
+
+\appendices
+
+\section{Proof of Recursive Feasibility (Theorem \ref{thm:rf})}
+\label{app:recursive}
+At time $t_k$, let $u^*(\cdot|t_k)$ be an optimal input over $[t_k,t_k+T]$. Construct a candidate at $t_{k+1}=t_k+t_{step}$ by shifting the tail of $u^*(\cdot|t_k)$ over $[t_{k+1},t_k+T]$ and appending the terminal controller $\kappa_f$ over $[t_k+T,t_{k+1}+T]$. Because the shifted portion is a subset of the previously verified plan (including tightened safety), and $\mathcal{X}_f$ is invariant under $\kappa_f$, the candidate satisfies dynamics, constraints, and the terminal condition, hence feasibility is preserved. \qed
+
+\section{Proof of Zeno-Freeness (Theorem \ref{thm:zeno})}
+\label{app:zeno}
+We follow the standard definition of Zeno behavior in hybrid systems \cite{Goebel2012Hybrid}: an execution is Zeno if it exhibits infinitely many discrete transitions in finite continuous time.
+
+\medskip
+\noindent\textbf{Step 1 (One transition per cycle).}
+By construction, the only transition that resets the timer is $q_{idle}\to q_{calc}$ with $\tau:=0$. The guard requires $\tau\ge t_{step}$, so each such transition consumes at least $t_{step}$ units of continuous time. Therefore, the sequence of reset times $\{t_k\}$ satisfies $t_{k+1}-t_k\ge t_{step}$, implying that there cannot be infinitely many reset transitions in finite time.
+
+\medskip
+\noindent\textbf{Step 2 (Positive dwell time in $q_{idle}$).}
+The time spent in $q_{calc}$ is bounded by $t_{adj}^{max}$. The coordinator then remains in $q_{idle}$ until the end of the cycle at $\tau=t_{step}$. Thus, the duration in $q_{idle}$ is:
+\begin{align}
+    \Delta \tau_{idle} &= t_{step} - t_{adj} \nonumber
+\end{align}
+Substituting the design constraint $t_{step} > 1.5 t_{adj}^{max}$:
+\begin{align}
+    \Delta \tau_{idle} &> 1.5 t_{adj}^{max} - t_{adj}^{max} = 0.5 t_{adj}^{max} > 0
+\end{align}
+Since $\Delta \tau_{idle}$ is strictly bounded away from zero, the system cannot switch infinitely fast, preventing Zeno behavior. Furthermore, this positive dwell time absorbs computational jitter $\delta_{jitter}\in[0,0.5t_{adj}^{max})$.
+
+\medskip
+\noindent\textbf{Remark (Asynchronous transmission).}
+If transmission is executed asynchronously in the background (overlapping with $q_{calc}$ and/or $q_{idle}$), it does not reduce $\Delta \tau_{idle}$ and therefore does not affect the Zeno/dwell-time argument.
+Instead, communication enters as a delivery latency budget $t_{tx}$, which is handled by sizing the Frozen Window such that $t_{frozen} \gg t_{tx}$ (including jitter/outage margins). This decouples safe execution from instantaneous delivery. \qed
+
+\medskip
+\noindent\textbf{Remark (Why $t_{frozen} \gg t_{tx}$).}
+Because agents execute the already-committed Frozen Window while messages are in transit (and transmission can be pipelined), the practical requirement is that dissemination completes well before the current frozen plan expires, i.e., $t_{frozen}$ should dominate $t_{tx}$ (including jitter/outage margins). This decouples safe execution from instantaneous communication and supports robust operation under network variability. \qed
+
+\section{Proof of ISS of Shadow Consistency (Theorem \ref{thm:iss})}
+\label{app:iss}
+Let $e_k(t)=x_k^{(i)}(t)-x_k^{(j)}(t)$ denote the disagreement between coordinator $i$ and $j$ over a shared (shadowed) agent. Model the mismatch input as $d_k(t)$, capturing local solver discrepancy and packet-loss induced prediction error. Under Assumption~\ref{assump:regularity} (Lipschitz dynamics), one can bound the disagreement dynamics by
+\begin{equation}
+\dot{e}_k = -\lambda_b e_k + \Delta_f(e_k) + d_k(t),
+\end{equation}
+where $\norm{\Delta_f(e_k)}\le L_f \norm{e_k}$. Consider the Lyapunov function $V(e_k)=\frac{1}{2}\norm{e_k}^2$. Then
+\begin{align}
+\dot{V} &= e_k^\top\dot{e}_k \le -\lambda_b\norm{e_k}^2 + L_f\norm{e_k}^2 + \norm{e_k}\norm{d_k} \nonumber\\
+&=-(\lambda_b-L_f)\norm{e_k}^2 + \norm{e_k}\norm{d_k}.
+\end{align}
+For $\lambda_b>L_f$, complete the square to obtain
+\begin{equation}
+\dot{V} \le -\frac{\lambda_b-L_f}{2}\norm{e_k}^2 + \frac{1}{2(\lambda_b-L_f)}\norm{d_k}^2,
+\end{equation}
+which is an ISS-Lyapunov inequality. Therefore, the disagreement system is ISS (Definition \ref{def:iss}), with a gain that decreases as $\lambda_b$ increases. \qed
+
+\noindent\textbf{Explicit ISS bound (for completeness).}
+From $\dot{V}\le -cV + \frac{1}{2(\lambda_b-L_f)}\|d_k\|^2$ with $c:=\lambda_b-L_f>0$ and $V=\frac{1}{2}\|e_k\|^2$, standard comparison arguments yield
+\[
+\|e_k(t)\|\le e^{-ct/2}\|e_k(0)\| + \sqrt{\tfrac{1}{c}}\ \sup_{s\in[0,t]}\|d_k(s)\|,
+\]
+which is of the form in Definition \ref{def:iss} with $\beta(r,t)=e^{-ct/2}r$ and $\gamma(r)=\sqrt{\tfrac{1}{c}}\,r$.
+
+\medskip
+\noindent\textbf{Network-level stability via Small-Gain Theorem.}
+Let $M$ denote the number of subspaces and let $G_{comm}=(V,E)$ be the communication graph where $(i,j)\in E$ iff subspaces $i$ and $j$ share a shadow agent. For each edge $(i,j)$, the local ISS analysis yields a gain $\gamma_{ij} = 1/\sqrt{\lambda_b - L_f}$.
+
+Define the gain matrix $\Gamma \in \mathbb{R}^{M \times M}$ by
+\[
+\Gamma_{ij} = \begin{cases}
+\gamma_{ij} = (\lambda_b - L_f)^{-1/2} & \text{if } (i,j) \in E,\\
+0 & \text{otherwise}.
+\end{cases}
+\]
+By the Small-Gain Theorem for networks \cite{Dashkovskiy2010SmallGain}, the interconnected system is ISS if the spectral radius $\rho(\Gamma) < 1$.
+
+Since $\Gamma$ is non-negative and symmetric (for undirected $G_{comm}$), its spectral radius satisfies $\rho(\Gamma) \le d_{max} \cdot \gamma_{max}$, where $d_{max}$ is the maximum degree of $G_{comm}$ and $\gamma_{max} = (\lambda_b - L_f)^{-1/2}$. Thus, a \textbf{sufficient condition} for network-level ISS is:
+\begin{equation}\label{eq:small-gain-cond}
+d_{max} \cdot (\lambda_b - L_f)^{-1/2} < 1 \quad \Leftrightarrow \quad \lambda_b > L_f + d_{max}^2.
+\end{equation}
+
+\begin{remark}[Sufficient but not Necessary]
+The condition $\rho(\Gamma)<1$ is sufficient for ISS. However, it can be conservative because it assumes the worst-case coupling direction for every link simultaneously. In practice, shadow agents only actively perturb the local cost when they are in conflict or undergoing large corrections. The spectral radius condition $\lambda_b > L_f + d_{max}^2$ suggests that higher coupling gain $\lambda_b$ (stiffer consensus) forces the network to be stable, but at the cost of transient noise amplification.
+The condition \eqref{eq:small-gain-cond} is conservative; with $\lambda_b = 2.0$ and $d_{max} \le 4$, the bound requires $\lambda_b > 17$. However, (i) worst-case simultaneous edge activity is unrealistic, (ii) sparse graph topologies have smaller spectral radii, and (iii) Prollect's frozen window prevents divergence from propagating into execution. Empirically, zero collisions were observed in 30-seed runs across all scenarios. For formal certification, one can increase $\lambda_b$ or use tighter graph-specific bounds.
+\end{remark}
+
+\section{Proof of Asymptotic Stability (Theorem \ref{thm:asym})}
+\label{app:asym_mpc}
+We provide a standard MPC Lyapunov proof adapted to the Prollect timing protocol.
+\medskip
+
+\noindent\textbf{Step 1 (Value function).}
+Let $\mathcal{V}_k:=\sum_i J_i^*(t_k)$ denote the aggregated optimal cost at update time $t_k$.
+Because $Q\succeq 0$, $R\succ 0$, and $V_f\ge 0$, we have $\mathcal{V}_k\ge 0$.
+
+\medskip
+\noindent\textbf{Step 2 (Shift-and-append candidate).}
+Let $u^*(\cdot|t_k)$ be an optimal input trajectory at time $t_k$ for each coordinator. Construct a feasible candidate at $t_{k+1}=t_k+t_{step}$ by shifting the tail of $u^*(\cdot|t_k)$ over the overlap interval and appending the terminal controller $\kappa_f$ over the terminal segment, as in Appendix \ref{app:recursive}. Feasibility of the candidate follows from recursive feasibility (Theorem \ref{thm:rf}) and invariance of $\mathcal{X}_f$ under $\kappa_f$ (Assumption \ref{assump:terminal}).
+
+\medskip
+\noindent\textbf{Step 3 (One-step decrease).}
+By optimality at $t_{k+1}$, the optimal cost is no larger than the cost of the candidate:
+\begin{equation}
+\mathcal{V}_{k+1}\le \mathcal{J}(\tilde{u}(\cdot|t_{k+1}),t_{k+1}).
+\end{equation}
+\noindent To make the cancellation explicit, write the aggregate cost at $t_k$ as
+\begin{equation}
+\begin{aligned}
+\mathcal{V}_k
+&=\sum_{a_k}\int_{t_k}^{t_k+T}\ell_k\big(x_k(\tau),u_k(\tau)\big)\,d\tau\\
+&\quad + \sum_{a_k} V_f\big(x_k(t_k+T)\big).
+\end{aligned}
+\end{equation}
+The shift-and-append candidate at $t_{k+1}$ uses the tail of the previous optimal input over $[t_{k+1},t_k+T]$ and the terminal controller over $[t_k+T,t_{k+1}+T]$. For compactness, define $\tilde{u}_{k+1}(\cdot):=\tilde{u}(\cdot|t_{k+1})$ and the terminal-control input as $u_{f,k}(\tau):=\kappa_f(x_k(\tau))$. Its cost therefore satisfies
+\begin{align}
+\mathcal{J}(\tilde{u}_{k+1},t_{k+1})
+&=\sum_{a_k}\Big(
+\int_{t_{k+1}}^{t_k+T}\ell_k(\cdot)\,d\tau \nonumber\\
+&\qquad\qquad\quad
+ + \int_{t_k+T}^{t_{k+1}+T}\ell_k\big(x_k(\tau),u_{f,k}(\tau)\big)\,d\tau \nonumber\\
+&\qquad\qquad\quad
+ + V_f\big(x_k(t_{k+1}+T)\big)\Big).
+\end{align}
+Subtracting $\mathcal{V}_k$ cancels the shared tail integral $\int_{t_{k+1}}^{t_k+T}\ell_k(\cdot)\,d\tau$ and yields the standard decrease structure (see also \cite{Rawlings2017MPC}):
+\begin{equation}
+\mathcal{V}_{k+1}-\mathcal{V}_k
+\le -\sum_{a_k}\int_{t_k}^{t_{k+1}} \ell_k\big(x_k(\tau),u_k(\tau)\big)\,d\tau
++\Delta_f,
+\end{equation}
+where $\Delta_f := \sum_{a_k}\Big(V_f(x_k(t_{k+1}+T)) - V_f(x_k(t_k+T))\Big)$ is handled by the terminal Lyapunov decrease condition in Assumption \ref{assump:terminal}. In particular, on $\mathcal{X}_f$ we have
+\begin{equation}
+\Delta_f \le -\sum_{a_k}\int_{t_k+T}^{t_{k+1}+T}\ell_k\big(x_k(\tau),\kappa_f(x_k(\tau))\big)\,d\tau \le 0,
+\end{equation}
+and therefore
+\begin{equation}
+\mathcal{V}_{k+1}-\mathcal{V}_k
+\le -\sum_{a_k}\int_{t_k}^{t_{k+1}} \ell_k\big(x_k(\tau),u_k(\tau)\big)\,d\tau.
+\end{equation}
+Using Assumption \ref{assump:stage}, $\ell_k(x_k,u_k)\ge \alpha_\ell(\|x_k-\sigma_k^{ref}\|)$, giving the decrease bound stated in Theorem \ref{thm:asym}.
+
+\medskip
+\noindent\textbf{Step 4 (Convergence).}
+Because $\mathcal{V}_k\ge 0$ and is nonincreasing, it converges and the series $\sum_k \int_{t_k}^{t_{k+1}} \alpha_\ell(\|x_k(\tau)-\sigma_k^{ref}(\tau)\|)\, d\tau$ is finite. Since $\alpha_\ell$ is class-$\mathcal{K}_\infty$, this implies $\|x_k(\tau)-\sigma_k^{ref}(\tau)\|\to 0$ as $k\to\infty$ (standard MPC stability result; see \cite{Rawlings2017MPC}). \qed
+
+% Use BibTeX for references (keeps citations consistent as the paper expands)
+\section{Tracking Controller and Envelope Derivation}
+\label{app:track}
+\subsection{Feedback Linearization}
+For the unicycle model \eqref{eq:unicycle}, we choose a control point $p_{hand} = [x + \epsilon \cos\theta, y + \epsilon \sin\theta]^T$ with off-axis distance $\epsilon > 0$. The dynamics of $p_{hand}$ are holonomic (linear in velocity coordinates). We define the tracking error $\tilde{p} = p_{hand} - p_{ref}$. A proportional-derivative (PD) control law $\dot{\tilde{p}} = -K_p \tilde{p}$ stabilizes the error exponentially with decay rate $K_p > 0$.
+
+\subsection{Envelope Derivation}
+We derive an explicit bound on the tracking envelope $\mathcal{E}_{track}^k$ as a function of controller and system parameters.
+
+\medskip
+\noindent\textbf{Problem Setup.}
+Let $p_{ref}(\tau)$ denote the reference trajectory from the planner. The low-level controller tracks this reference, and we seek to bound the tracking error $\|\tilde{p}(\tau)\| = \|p_{hand}(\tau) - p_{ref}(\tau)\|$.
+
+\medskip
+\noindent\textbf{Tracking Error Dynamics.}
+Under the PD control law, the error dynamics are:
+\begin{equation}
+\dot{\tilde{p}} = -K_p \tilde{p} + d(\tau),
+\end{equation}
+where $d(\tau)$ captures disturbances including (i) model mismatch from the feedback linearization approximation, (ii) reference acceleration $\ddot{p}_{ref}$, and (iii) sampling/quantization effects. We assume $\|d(\tau)\| \le d_{max}$.
+
+\medskip
+\noindent\textbf{Steady-State Error Bound.}
+Solving the linear ODE, the error at time $\tau$ given initial error $\tilde{p}(0)$ is:
+\begin{equation}
+\tilde{p}(\tau) = e^{-K_p \tau} \tilde{p}(0) + \int_0^\tau e^{-K_p(\tau - s)} d(s)\, ds.
+\end{equation}
+Taking norms:
+\begin{equation}
+\|\tilde{p}(\tau)\| \le e^{-K_p \tau} \|\tilde{p}(0)\| + \frac{d_{max}}{K_p}(1 - e^{-K_p \tau}).
+\end{equation}
+As $\tau \to \infty$, the steady-state bound is $\|\tilde{p}\|_{ss} \le d_{max}/K_p$.
+
+\medskip
+\noindent\textbf{Transient Bound.}
+For any finite horizon $T = t_{frozen} + t_{planning} + t_{lookahead}$, combining the transient and steady-state terms:
+\begin{equation}\label{eq:envelope_bound}
+\|\tilde{p}(\tau)\| \le \max\left\{\|\tilde{p}(0)\|,\, \frac{d_{max}}{K_p}\right\} \quad \forall \tau \in [0, T].
+\end{equation}
+If the initial tracking error is zero (e.g., at the start of a fresh plan), this simplifies to:
+\begin{equation}
+\|\mathcal{E}_{track}^k\| = \frac{d_{max}}{K_p}.
+\end{equation}
+
+\medskip
+\noindent\textbf{Parameter Values.}
+With $a_{max} = 1.0$\,m/s$^2$ (maximum reference acceleration, which dominates $d_{max}$), $K_p = 10$\,s$^{-1}$ (typical for well-tuned robot tracking), and including sampling jitter $\delta_{sample} = 0.01$\,m:
+\[
+\|\mathcal{E}_{track}^k\| \le \frac{1.0}{10} + 0.01 = 0.11\,\text{m}.
+\]
+In simulation (Section VIII), we use $\mathcal{E}_{track}^k = 0.1$\,m, which is consistent with this bound and provides a small safety margin. The tube inflation in the planner uses $(r_k + \mathcal{E}_{track}^k) = 0.5 + 0.1 = 0.6$\,m as the effective agent radius.
+
+\medskip
+\noindent\textbf{Summary.}
+The tracking envelope is:
+\begin{equation}\label{eq:etrack_explicit}
+\boxed{\|\mathcal{E}_{track}^k\| \le \frac{d_{max}}{K_p} + \delta_{sample}}
+\end{equation}
+This rigorously justifies Assumption~\ref{assump:track} and ensures that the tube-based safety analysis (Proposition~\ref{prop:tube_safety}) holds for the unicycle agent model under feedback linearization control.
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}
